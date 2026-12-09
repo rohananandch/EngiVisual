@@ -1,4 +1,6 @@
 @import "tailwindcss";
+@import "./styles/osVisualizer.css";
+@import "./styles/automataStudio.css";
 
 @layer base {
   :root {

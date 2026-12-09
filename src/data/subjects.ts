@@ -10,7 +10,7 @@ export interface Subject {
     id: string;
     title: string;
     description: string;
-    status: 'ready' | 'beta' | 'planned' | 'coming-soon';
+    status: 'ready' | 'beta' | 'planned';
     path: string;
     badge?: string;
   }[];
@@ -115,10 +115,10 @@ export const SUBJECTS: Subject[] = [
     id: 'toc',
     name: 'Theory of Computation',
     code: 'TOC',
-    description: 'Explore automata theory with interactive state diagrams and regex-to-DFA synthesis tools.',
+    description: 'Explore automata theory with interactive state diagrams: DFA simulation, NFA to DFA subset construction, and regex testing.',
     icon: 'Network',
     color: 'from-purple-500/20 to-pink-500/10 border-purple-500/30 text-purple-400',
-    visualizerCount: 1,
+    visualizerCount: 2,
     availableVisualizers: [
       {
         id: 'dfa-simulator',
@@ -132,9 +132,9 @@ export const SUBJECTS: Subject[] = [
         id: 'automata-conversions',
         title: 'Automata Conversions Suite',
         description: 'Thompson Construction (Regex → ε-NFA), Subset Construction (NFA → DFA), Hopcroft Minimization, and State Elimination (DFA → Regex).',
-        status: 'coming-soon',
+        status: 'ready',
         path: '/toc/automata-conversions',
-        badge: 'Coming Soon'
+        badge: 'Compiler Suite'
       }
     ]
   },
@@ -142,26 +142,34 @@ export const SUBJECTS: Subject[] = [
     id: 'compiler-design',
     name: 'Compiler Design',
     code: 'CD',
-    description: 'Understand lexical analysis and predictive parsing concepts through the available interactive tools.',
+    description: 'Demystify lexical analysis, syntax analysis, FIRST & FOLLOW sets, LL(1) parsing tables, and syntax trees.',
     icon: 'FileCode2',
     color: 'from-amber-500/20 to-yellow-500/10 border-amber-500/30 text-amber-400',
-    visualizerCount: 0,
+    visualizerCount: 2,
     availableVisualizers: [
+      {
+        id: 'compiler-pipeline',
+        title: '6-Phase Compiler Pipeline (Lexical → Optimization)',
+        description: 'End-to-end compilation: Lexical Tokens, Syntax Tree (AST), Semantic Symbol Table, TAC, Quadruples, Triples & Optimization.',
+        status: 'ready',
+        path: '/compiler-design/pipeline',
+        badge: 'Interactive'
+      },
       {
         id: 'first-follow',
         title: 'FIRST & FOLLOW Set Generator',
         description: 'Compute FIRST and FOLLOW sets for arbitrary context-free grammars with step-by-step mathematical derivations.',
-        status: 'coming-soon',
+        status: 'ready',
         path: '/compiler-design/first-follow',
-        badge: 'Coming Soon'
+        badge: 'Interactive'
       },
       {
         id: 'll1-parser',
         title: 'LL(1) Predictive Parsing Table',
         description: 'Construct parse tables, verify LL(1) grammar compliance, and trace input strings step-by-step with parser stack.',
-        status: 'coming-soon',
+        status: 'ready',
         path: '/compiler-design/ll1-parser',
-        badge: 'Coming Soon'
+        badge: 'Interactive'
       }
     ]
   },
@@ -169,26 +177,26 @@ export const SUBJECTS: Subject[] = [
     id: 'dbms',
     name: 'Database Management Systems',
     code: 'DBMS',
-    description: 'Explore database design principles and relation analysis as more tools are released.',
+    description: 'Functional dependencies, candidate key finding, BCNF / 3NF decomposition, and B+ Tree indexing.',
     icon: 'Database',
     color: 'from-rose-500/20 to-red-500/10 border-rose-500/30 text-rose-400',
-    visualizerCount: 0,
+    visualizerCount: 2,
     availableVisualizers: [
       {
         id: 'attribute-closure',
         title: 'Functional Dependencies & Closure',
         description: 'Compute attribute closure X+, find candidate keys, and verify normal forms (1NF, 2NF, 3NF, BCNF).',
-        status: 'coming-soon',
+        status: 'ready',
         path: '/dbms/attribute-closure',
-        badge: 'Coming Soon'
+        badge: 'Interactive'
       },
       {
         id: 'b-plus-tree',
         title: 'B+ Tree Indexing Visualizer',
         description: 'Simulate search, insertion, node splitting, and leaf node chaining in database indexing.',
-        status: 'coming-soon',
+        status: 'ready',
         path: '/dbms/b-plus-tree',
-        badge: 'Coming Soon'
+        badge: 'Interactive'
       }
     ]
   },
@@ -196,10 +204,10 @@ export const SUBJECTS: Subject[] = [
     id: 'cn',
     name: 'Computer Networks',
     code: 'CN',
-    description: 'Protocol simulation and packet-flow analysis with the currently available network tools.',
+    description: 'Protocol simulation, TCP handshakes, sliding window ARQ (Stop-and-Wait, Go-Back-N), and subnet calculators.',
     icon: 'Radio',
     color: 'from-sky-500/20 to-indigo-500/10 border-sky-500/30 text-sky-400',
-    visualizerCount: 1,
+    visualizerCount: 2,
     availableVisualizers: [
       {
         id: 'tcp-handshake',
@@ -213,9 +221,9 @@ export const SUBJECTS: Subject[] = [
         id: 'sliding-window',
         title: 'Sliding Window Protocols (Go-Back-N)',
         description: 'Window frame sliding, ACK timeouts, packet drops, and automatic retransmissions.',
-        status: 'coming-soon',
+        status: 'ready',
         path: '/cn/sliding-window',
-        badge: 'Coming Soon'
+        badge: 'Interactive'
       }
     ]
   },
@@ -223,10 +231,10 @@ export const SUBJECTS: Subject[] = [
     id: 'digital-logic',
     name: 'Digital Logic Design',
     code: 'DLD',
-    description: 'Logic gates, truth tables, and logic-minimization concepts with the currently available tools.',
+    description: 'Logic gates, interactive truth tables, Karnaugh maps (K-Maps), adders, multiplexers, and flip-flops.',
     icon: 'ToggleRight',
     color: 'from-indigo-500/20 to-violet-500/10 border-indigo-500/30 text-indigo-400',
-    visualizerCount: 1,
+    visualizerCount: 2,
     availableVisualizers: [
       {
         id: 'logic-gates',
@@ -240,9 +248,9 @@ export const SUBJECTS: Subject[] = [
         id: 'k-map',
         title: 'K-Map 2/3/4 Variable Solver',
         description: 'Interactive minterm grouping, Boolean minimization, and SOP / POS algebraic expressions.',
-        status: 'coming-soon',
+        status: 'ready',
         path: '/digital-logic/k-map',
-        badge: 'Coming Soon'
+        badge: 'Interactive'
       }
     ]
   },
@@ -250,26 +258,26 @@ export const SUBJECTS: Subject[] = [
     id: 'coa',
     name: 'Computer Organization & Architecture',
     code: 'COA',
-    description: 'Core computer architecture concepts with upcoming visualizations under development.',
+    description: 'Pipelining, pipeline hazards (data, control, structural), cache direct/set-associative mapping, and CPU datapath.',
     icon: 'Layers',
     color: 'from-cyan-500/20 to-blue-500/10 border-cyan-500/30 text-cyan-400',
-    visualizerCount: 0,
+    visualizerCount: 2,
     availableVisualizers: [
       {
         id: 'pipelining',
         title: '5-Stage Instruction Pipelining',
         description: 'IF, ID, EX, MEM, WB execution cycle-by-cycle with RAW data hazard detection, stalls, and forwarding.',
-        status: 'coming-soon',
+        status: 'ready',
         path: '/coa/pipelining',
-        badge: 'Coming Soon'
+        badge: 'Interactive'
       },
       {
         id: 'cache-mapping',
         title: 'Cache Memory Mapping',
         description: 'Direct mapped, Fully associative, and N-Way Set associative cache tag/index/offset hit-miss visualization.',
-        status: 'coming-soon',
+        status: 'ready',
         path: '/coa/cache-mapping',
-        badge: 'Coming Soon'
+        badge: 'Interactive'
       }
     ]
   }

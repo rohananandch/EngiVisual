@@ -1,235 +1,340 @@
-import React, { useMemo, useState } from 'react';
-import { VisualizerLayout } from '@/components/VisualizerLayout';
+import React, { useState } from 'react';
+
+interface ListNode {
+  id: number;
+  value: number;
+  x: number;
+  y: number;
+}
 
 type ListType = 'singly' | 'doubly' | 'circular';
+type Operation = 'insert-head' | 'insert-tail' | 'insert-pos' | 'delete-head' | 'delete-tail' | 'delete-val' | 'search' | 'reverse';
 
-const defaultValues = [10, 20, 30, 40];
+let nodeIdCounter = 0;
+
+function makeNode(value: number, x: number, y: number): ListNode {
+  return { id: nodeIdCounter++, value, x, y };
+}
+
+function computePositions(nodes: ListNode[]): ListNode[] {
+  const startX = 60;
+  const y = 160;
+  const gap = 110;
+  return nodes.map((n, i) => ({ ...n, x: startX + i * gap, y }));
+}
 
 export const LinkedListPage: React.FC = () => {
   const [listType, setListType] = useState<ListType>('singly');
-  const [values, setValues] = useState<number[]>(defaultValues);
-  const [valueInput, setValueInput] = useState<string>('25');
-  const [positionInput, setPositionInput] = useState<string>('2');
-  const [currentStep, setCurrentStep] = useState<number>(0);
-  const [isPlaying, setIsPlaying] = useState<boolean>(false);
-  const [speed, setSpeed] = useState<number>(1);
-  const [history, setHistory] = useState<string[]>([
-    'List initialized with values 10 → 20 → 30 → 40.'
-  ]);
+  const [nodes, setNodes] = useState<ListNode[]>(() =>
+    computePositions([4, 8, 15, 23, 42].map((v) => makeNode(v, 0, 0)))
+  );
+  const [operation, setOperation] = useState<Operation>('insert-tail');
+  const [inputVal, setInputVal] = useState(99);
+  const [inputPos, setInputPos] = useState(1);
+  const [log, setLog] = useState<string[]>([]);
+  const [highlighted, setHighlighted] = useState<number[]>([]);
+  const [searchResult, setSearchResult] = useState<number | null>(null);
 
-  const totalSteps = Math.max(0, history.length - 1);
-  const currentMessage = history[Math.min(currentStep, history.length - 1)] ?? history[0];
+  const addLog = (msg: string) => setLog((prev) => [msg, ...prev.slice(0, 11)]);
 
-  React.useEffect(() => {
-    let timer: number | undefined;
-    if (isPlaying) {
-      timer = window.setInterval(() => {
-        setCurrentStep(prev => {
-          if (prev >= history.length - 1) {
-            setIsPlaying(false);
-            return prev;
-          }
-          return prev + 1;
-        });
-      }, 1000 / speed);
+  const reposition = (arr: ListNode[]) => computePositions(arr);
+
+  const executeOp = () => {
+    setSearchResult(null);
+    setHighlighted([]);
+    switch (operation) {
+      case 'insert-head': {
+        const newNode = makeNode(inputVal, 0, 0);
+        const updated = reposition([newNode, ...nodes]);
+        setNodes(updated);
+        setHighlighted([updated[0].id]);
+        addLog(`Inserted ${inputVal} at head. O(1)`);
+        break;
+      }
+      case 'insert-tail': {
+        const newNode = makeNode(inputVal, 0, 0);
+        const updated = reposition([...nodes, newNode]);
+        setNodes(updated);
+        setHighlighted([updated[updated.length - 1].id]);
+        addLog(`Inserted ${inputVal} at tail. O(n)`);
+        break;
+      }
+      case 'insert-pos': {
+        const pos = Math.max(0, Math.min(nodes.length, inputPos));
+        const newNode = makeNode(inputVal, 0, 0);
+        const arr = [...nodes];
+        arr.splice(pos, 0, newNode);
+        const updated = reposition(arr);
+        setNodes(updated);
+        setHighlighted([updated[pos].id]);
+        addLog(`Inserted ${inputVal} at position ${pos}. O(n)`);
+        break;
+      }
+      case 'delete-head': {
+        if (nodes.length === 0) { addLog('List is empty.'); return; }
+        const deleted = nodes[0].value;
+        setNodes(reposition(nodes.slice(1)));
+        addLog(`Deleted head (${deleted}). O(1)`);
+        break;
+      }
+      case 'delete-tail': {
+        if (nodes.length === 0) { addLog('List is empty.'); return; }
+        const deleted = nodes[nodes.length - 1].value;
+        setNodes(reposition(nodes.slice(0, -1)));
+        addLog(`Deleted tail (${deleted}). O(n)`);
+        break;
+      }
+      case 'delete-val': {
+        const idx = nodes.findIndex((n) => n.value === inputVal);
+        if (idx === -1) { addLog(`Value ${inputVal} not found.`); return; }
+        const arr = [...nodes];
+        arr.splice(idx, 1);
+        setNodes(reposition(arr));
+        addLog(`Deleted node with value ${inputVal}. O(n)`);
+        break;
+      }
+      case 'search': {
+        const idx = nodes.findIndex((n) => n.value === inputVal);
+        if (idx === -1) {
+          addLog(`Value ${inputVal} not found.`);
+          setSearchResult(-1);
+        } else {
+          setHighlighted([nodes[idx].id]);
+          setSearchResult(idx);
+          addLog(`Found ${inputVal} at index ${idx}. O(n)`);
+        }
+        break;
+      }
+      case 'reverse': {
+        const reversed = reposition([...nodes].reverse());
+        setNodes(reversed);
+        addLog(`Reversed linked list. O(n)`);
+        break;
+      }
     }
-    return () => window.clearInterval(timer);
-  }, [history.length, isPlaying, speed]);
-
-  const performOperation = (op: 'insert-front' | 'insert-end' | 'insert-pos' | 'delete-front' | 'delete-end' | 'delete-pos' | 'search' | 'update' | 'reverse') => {
-    const currentValues = [...values];
-    let nextValues = currentValues;
-    let message = '';
-
-    if (op === 'insert-front') {
-      const v = Number(valueInput) || 0;
-      nextValues = [v, ...currentValues];
-      message = `Inserted ${v} at the beginning.`;
-    } else if (op === 'insert-end') {
-      const v = Number(valueInput) || 0;
-      nextValues = [...currentValues, v];
-      message = `Inserted ${v} at the end.`;
-    } else if (op === 'insert-pos') {
-      const v = Number(valueInput) || 0;
-      const pos = Math.max(0, Math.min(currentValues.length, Number(positionInput) || 0));
-      nextValues = [...currentValues.slice(0, pos), v, ...currentValues.slice(pos)];
-      message = `Inserted ${v} at position ${pos}.`;
-    } else if (op === 'delete-front') {
-      nextValues = currentValues.slice(1);
-      message = 'Deleted the first node.';
-    } else if (op === 'delete-end') {
-      nextValues = currentValues.slice(0, -1);
-      message = 'Deleted the last node.';
-    } else if (op === 'delete-pos') {
-      const pos = Math.max(0, Math.min(currentValues.length - 1, Number(positionInput) || 0));
-      nextValues = currentValues.filter((_, index) => index !== pos);
-      message = `Deleted the element at position ${pos}.`;
-    } else if (op === 'search') {
-      const target = Number(valueInput) || 0;
-      const found = currentValues.includes(target) ? `Element ${target} exists in the structure.` : `Element ${target} was not found.`;
-      setHistory(prev => [...prev, found]);
-      setCurrentStep(prev => prev + 1);
-      setIsPlaying(false);
-      return;
-    } else if (op === 'update') {
-      const target = Number(valueInput) || 0;
-      const pos = Math.max(0, Math.min(currentValues.length - 1, Number(positionInput) || 0));
-      nextValues = currentValues.map((item, index) => (index === pos ? target : item));
-      message = `Updated position ${pos} to ${target}.`;
-    } else if (op === 'reverse') {
-      nextValues = [...currentValues].reverse();
-      message = 'Reversed the list order.';
-    }
-
-    const nextHistory = [...history, message];
-    setHistory(nextHistory);
-    setValues(nextValues);
-    setCurrentStep(nextHistory.length - 1);
-    setIsPlaying(false);
   };
 
-  const highlightValue = useMemo(() => {
-    const chosen = Number(positionInput) || 0;
-    return values[chosen] ?? values[0];
-  }, [positionInput, values]);
-
-  const renderNode = (value: number, index: number) => {
-    const isActive = highlightValue === value && index === (Number(positionInput) || 0) % Math.max(1, values.length);
-    const borderColor = listType === 'doubly' ? '#a78bfa' : listType === 'circular' ? '#fbbf24' : '#60a5fa';
-
-    return (
-      <div key={`${value}-${index}`} className="flex items-center gap-3">
-        <div
-          className="min-w-[72px] h-[46px] rounded-xl border-2 flex items-center justify-center text-sm font-bold shadow-lg"
-          style={{ backgroundColor: isActive ? '#1d4ed8' : '#0f172a', borderColor }}
-        >
-          {value}
-        </div>
-        {index < values.length - 1 && (
-          <div className="flex items-center gap-2 text-slate-400">
-            <span className="font-mono text-[10px]">{listType === 'doubly' ? 'NEXT' : '→'}</span>
-            <div className="w-8 h-0.5 bg-slate-600" />
-          </div>
-        )}
-      </div>
-    );
-  };
+  const SVG_W = Math.max(700, 60 + nodes.length * 110 + 60);
+  const SVG_H = 320;
+  const NODE_R = 28;
 
   return (
-    <VisualizerLayout
-      title="Linked List Operations"
-      subject="Data Structures & Algorithms"
-      description="Insert, delete, search, reverse, and traverse singly, doubly, and circular linked lists with connected-node visuals."
-      timeComplexity="O(n)"
-      spaceComplexity="O(n)"
-      isPlaying={isPlaying}
-      onPlayToggle={() => setIsPlaying(!isPlaying)}
-      onReset={() => {
-        setIsPlaying(false);
-        setValues(defaultValues);
-        setHistory(['List reset to 10 → 20 → 30 → 40.']);
-        setCurrentStep(0);
-      }}
-      onStepPrev={() => {
-        setIsPlaying(false);
-        setCurrentStep(prev => Math.max(0, prev - 1));
-      }}
-      onStepNext={() => {
-        setIsPlaying(false);
-        setCurrentStep(prev => Math.min(totalSteps, prev + 1));
-      }}
-      onRunToEnd={() => {
-        setIsPlaying(false);
-        setCurrentStep(totalSteps);
-      }}
-      currentStep={currentStep}
-      totalSteps={totalSteps}
-      speed={speed}
-      onSpeedChange={setSpeed}
-      statusText={currentMessage}
-      explanationText="Linked lists represent ordered data using node-by-node pointer connections. Singly linked lists move forward, doubly linked lists maintain bidirectional links, and circular lists reconnect the tail to the head."
-      events={history.slice(0, currentStep + 1)}
-      leftPanelContent={
-        <div className="space-y-4">
-          <div>
-            <label className="text-xs font-semibold text-slate-300 block mb-1">Linked List Type</label>
-            <div className="grid grid-cols-3 gap-2">
-              {(['singly', 'doubly', 'circular'] as ListType[]).map(type => (
-                <button
-                  key={type}
-                  onClick={() => {
-                    setListType(type);
-                    setCurrentStep(0);
-                    setIsPlaying(false);
-                  }}
-                  className={`px-2 py-2 rounded-lg text-[11px] font-semibold ${
-                    listType === type ? 'bg-blue-600 text-white' : 'bg-slate-900 text-slate-300 border border-slate-700'
-                  }`}
-                >
-                  {type}
-                </button>
-              ))}
+    <div className="min-h-screen bg-[#0e1116] text-[#e6e9ee] font-sans">
+      <div className="bg-[#161b22] border-b border-[#262d38] px-6 py-3 flex items-center gap-4">
+        <span className="text-lg font-bold text-white">EngiVisual</span>
+        <span className="text-[#94a3b8] text-sm">/ DSA / Linked List Visualizer</span>
+      </div>
+
+      <main className="max-w-[1400px] mx-auto p-4 sm:p-6 space-y-5">
+        <div className="border-b border-[#262d38] pb-4">
+          <h1 className="text-2xl font-extrabold text-white">Linked List Visualizer</h1>
+          <p className="text-sm text-[#94a3b8] mt-1">Insert, delete, search and reverse singly, doubly, and circular linked lists with animated step-by-step visualization.</p>
+        </div>
+
+        <div className="grid grid-cols-1 xl:grid-cols-4 gap-5">
+          {/* Controls */}
+          <div className="space-y-4">
+            <div className="bg-[#161b22] border border-[#262d38] rounded-xl p-4 space-y-3">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-[#94a3b8]">List Type</h2>
+              <div className="flex flex-col gap-1.5">
+                {(['singly', 'doubly', 'circular'] as ListType[]).map((t) => (
+                  <button key={t} onClick={() => setListType(t)}
+                    className={`py-1.5 px-3 rounded text-xs font-semibold text-left capitalize ${listType === t ? 'bg-blue-600 text-white' : 'bg-[#0b0f17] border border-[#262d38] text-[#94a3b8] hover:text-white'}`}
+                  >{t === 'singly' ? '→ Singly Linked' : t === 'doubly' ? '⇄ Doubly Linked' : '↺ Circular Linked'}</button>
+                ))}
+              </div>
+            </div>
+
+            <div className="bg-[#161b22] border border-[#262d38] rounded-xl p-4 space-y-3">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-[#94a3b8]">Operation</h2>
+              <select value={operation} onChange={(e) => setOperation(e.target.value as Operation)}
+                className="w-full bg-[#0b0f17] border border-[#262d38] rounded px-3 py-1.5 text-sm text-white focus:outline-none focus:border-blue-500">
+                <option value="insert-head">Insert at Head</option>
+                <option value="insert-tail">Insert at Tail</option>
+                <option value="insert-pos">Insert at Position</option>
+                <option value="delete-head">Delete Head</option>
+                <option value="delete-tail">Delete Tail</option>
+                <option value="delete-val">Delete by Value</option>
+                <option value="search">Search</option>
+                <option value="reverse">Reverse</option>
+              </select>
+
+              {['insert-head', 'insert-tail', 'insert-pos', 'delete-val', 'search'].includes(operation) && (
+                <div>
+                  <label className="text-xs text-[#94a3b8] block mb-1">Value</label>
+                  <input type="number" value={inputVal} onChange={(e) => setInputVal(+e.target.value)}
+                    className="w-full bg-[#0b0f17] border border-[#262d38] rounded px-3 py-1.5 text-sm text-white focus:outline-none focus:border-blue-500" />
+                </div>
+              )}
+
+              {operation === 'insert-pos' && (
+                <div>
+                  <label className="text-xs text-[#94a3b8] block mb-1">Position (0-indexed)</label>
+                  <input type="number" min={0} max={nodes.length} value={inputPos} onChange={(e) => setInputPos(+e.target.value)}
+                    className="w-full bg-[#0b0f17] border border-[#262d38] rounded px-3 py-1.5 text-sm text-white focus:outline-none focus:border-blue-500" />
+                </div>
+              )}
+
+              <button onClick={executeOp}
+                className="w-full py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg text-sm">
+                ▶ Execute
+              </button>
+              <button onClick={() => { setNodes(reposition([4, 8, 15, 23, 42].map((v) => makeNode(v, 0, 0)))); setLog([]); setHighlighted([]); setSearchResult(null); }}
+                className="w-full py-2 bg-[#1e293b] hover:bg-[#334155] border border-[#262d38] text-white font-semibold rounded-lg text-sm">
+                ↺ Reset
+              </button>
+            </div>
+
+            {/* Stats */}
+            <div className="bg-[#161b22] border border-[#262d38] rounded-xl p-4 space-y-2">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-[#94a3b8]">Stats</h2>
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <div className="bg-[#0b0f17] rounded p-2 text-center"><div className="text-white font-bold text-lg">{nodes.length}</div><div className="text-[#94a3b8]">Nodes</div></div>
+                <div className="bg-[#0b0f17] rounded p-2 text-center"><div className="text-white font-bold text-lg">{nodes.length > 0 ? nodes[0].value : '—'}</div><div className="text-[#94a3b8]">Head</div></div>
+                <div className="bg-[#0b0f17] rounded p-2 text-center"><div className="text-white font-bold text-lg">{nodes.length > 0 ? nodes[nodes.length - 1].value : '—'}</div><div className="text-[#94a3b8]">Tail</div></div>
+                <div className="bg-[#0b0f17] rounded p-2 text-center"><div className={`font-bold text-lg ${searchResult === -1 ? 'text-rose-400' : searchResult !== null ? 'text-emerald-400' : 'text-white'}`}>{searchResult === null ? '—' : searchResult === -1 ? '✕' : `idx ${searchResult}`}</div><div className="text-[#94a3b8]">Search</div></div>
+              </div>
             </div>
           </div>
 
-          <div>
-            <label className="text-xs font-semibold text-slate-300 block mb-1">Value</label>
-            <input
-              value={valueInput}
-              onChange={event => setValueInput(event.target.value)}
-              className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-slate-100 focus:outline-none"
-            />
-          </div>
+          {/* Canvas */}
+          <div className="xl:col-span-3 space-y-4">
+            <div className="bg-[#161b22] border border-[#262d38] rounded-xl overflow-hidden">
+              <div className="flex items-center justify-between px-4 py-2.5 border-b border-[#262d38] text-xs text-[#94a3b8]">
+                <span>{listType === 'singly' ? '→ Singly' : listType === 'doubly' ? '⇄ Doubly' : '↺ Circular'} Linked List — {nodes.length} node{nodes.length !== 1 ? 's' : ''}</span>
+                <span>Scroll horizontally if list is long</span>
+              </div>
+              <div className="bg-[#0b0f17] overflow-x-auto">
+                <svg viewBox={`0 0 ${SVG_W} ${SVG_H}`} style={{ width: Math.max(700, SVG_W), height: SVG_H }}>
+                  {/* NULL at end */}
+                  {nodes.length > 0 && listType !== 'circular' && (
+                    <g>
+                      <line x1={nodes[nodes.length - 1].x + NODE_R} y1={nodes[nodes.length - 1].y}
+                        x2={nodes[nodes.length - 1].x + 55} y2={nodes[nodes.length - 1].y}
+                        stroke="#475569" strokeWidth={2} markerEnd="url(#ll-arr)" />
+                      <text x={nodes[nodes.length - 1].x + 60} y={nodes[nodes.length - 1].y + 5}
+                        fill="#475569" fontSize={12} fontFamily="monospace" fontWeight="bold">NULL</text>
+                    </g>
+                  )}
 
-          <div>
-            <label className="text-xs font-semibold text-slate-300 block mb-1">Position</label>
-            <input
-              value={positionInput}
-              onChange={event => setPositionInput(event.target.value)}
-              className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-slate-100 focus:outline-none"
-            />
-          </div>
+                  <defs>
+                    <marker id="ll-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                      <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#64748b" />
+                    </marker>
+                    <marker id="ll-arr-rev" viewBox="0 0 10 10" refX="2" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                      <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#6366f1" />
+                    </marker>
+                    <marker id="ll-arr-circ" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                      <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#f59e0b" />
+                    </marker>
+                  </defs>
 
-          <div className="grid grid-cols-2 gap-2 text-[11px]">
-            <button onClick={() => performOperation('insert-front')} className="rounded-lg bg-slate-800 hover:bg-slate-700 p-2">Insert Front</button>
-            <button onClick={() => performOperation('insert-end')} className="rounded-lg bg-slate-800 hover:bg-slate-700 p-2">Insert End</button>
-            <button onClick={() => performOperation('insert-pos')} className="rounded-lg bg-slate-800 hover:bg-slate-700 p-2">Insert At Pos</button>
-            <button onClick={() => performOperation('delete-front')} className="rounded-lg bg-slate-800 hover:bg-slate-700 p-2">Delete Front</button>
-            <button onClick={() => performOperation('delete-end')} className="rounded-lg bg-slate-800 hover:bg-slate-700 p-2">Delete End</button>
-            <button onClick={() => performOperation('delete-pos')} className="rounded-lg bg-slate-800 hover:bg-slate-700 p-2">Delete At Pos</button>
-            <button onClick={() => performOperation('search')} className="rounded-lg bg-slate-800 hover:bg-slate-700 p-2">Search</button>
-            <button onClick={() => performOperation('update')} className="rounded-lg bg-slate-800 hover:bg-slate-700 p-2">Update</button>
-            <button onClick={() => performOperation('reverse')} className="col-span-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 p-2 text-white">Reverse List</button>
-          </div>
-        </div>
-      }
-    >
-      <div className="w-full space-y-6">
-        <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-4 overflow-x-auto">
-          <div className="flex items-center gap-3 flex-wrap py-3">
-            {values.length === 0 ? (
-              <span className="text-slate-500 italic">Empty list</span>
-            ) : (
-              values.map((value, index) => renderNode(value, index))
-            )}
-            {listType === 'circular' && values.length > 0 && (
-              <div className="ml-2 text-xs text-amber-300 font-mono">tail → head</div>
-            )}
-          </div>
+                  {/* Forward arrows */}
+                  {nodes.map((node, i) => {
+                    if (i >= nodes.length - 1 && listType !== 'circular') return null;
+                    const nextNode = listType === 'circular' && i === nodes.length - 1 ? nodes[0] : nodes[i + 1];
+                    if (!nextNode) return null;
+                    const isCircularBack = listType === 'circular' && i === nodes.length - 1;
+                    if (isCircularBack) {
+                      const midY = node.y + 70;
+                      return (
+                        <g key={`circ-${i}`}>
+                          <path d={`M ${node.x} ${node.y + NODE_R} L ${node.x} ${midY} L ${nextNode.x} ${midY} L ${nextNode.x} ${nextNode.y + NODE_R}`}
+                            fill="none" stroke="#f59e0b" strokeWidth={2} markerEnd="url(#ll-arr-circ)" strokeDasharray="5,3" />
+                        </g>
+                      );
+                    }
+                    return (
+                      <line key={`fwd-${i}`} x1={node.x + NODE_R} y1={node.y} x2={nextNode.x - NODE_R} y2={nextNode.y}
+                        stroke="#475569" strokeWidth={2} markerEnd="url(#ll-arr)" />
+                    );
+                  })}
 
-          {listType === 'doubly' && (
-            <div className="mt-3 rounded-lg bg-slate-950 border border-slate-800 p-3 text-xs font-mono text-slate-300">
-              <div className="flex flex-wrap gap-3">
-                {values.map((value, index) => (
-                  <div key={`${value}-meta-${index}`} className="rounded bg-slate-800 px-2 py-1">
-                    {index === 0 ? 'HEAD' : 'PREV'} → {value} → {index === values.length - 1 ? 'TAIL' : 'NEXT'}
+                  {/* Backward arrows (doubly) */}
+                  {listType === 'doubly' && nodes.map((node, i) => {
+                    if (i === 0) return null;
+                    const prevNode = nodes[i - 1];
+                    return (
+                      <line key={`bwd-${i}`} x1={node.x - NODE_R} y1={node.y + 10} x2={prevNode.x + NODE_R} y2={prevNode.y + 10}
+                        stroke="#6366f1" strokeWidth={1.5} markerEnd="url(#ll-arr-rev)" strokeDasharray="4,2" />
+                    );
+                  })}
+
+                  {/* Nodes */}
+                  {nodes.map((node, i) => {
+                    const isHighlighted = highlighted.includes(node.id);
+                    const isHead = i === 0;
+                    const isTail = i === nodes.length - 1;
+                    const fill = isHighlighted ? '#10b981' : isHead ? '#3b82f6' : isTail ? '#8b5cf6' : '#1e293b';
+                    const stroke = isHighlighted ? '#34d399' : isHead ? '#60a5fa' : isTail ? '#a78bfa' : '#475569';
+                    return (
+                      <g key={node.id}>
+                        {/* Box shadow */}
+                        <rect x={node.x - NODE_R - 2} y={node.y - NODE_R - 2} width={NODE_R * 2 + 4} height={NODE_R * 2 + 4} rx={6} fill="#0b0f17" />
+                        <rect x={node.x - NODE_R} y={node.y - NODE_R} width={NODE_R * 2} height={NODE_R * 2} rx={5}
+                          fill={fill} stroke={stroke} strokeWidth={2} />
+                        <text x={node.x} y={node.y + 1} textAnchor="middle" dominantBaseline="central"
+                          fill="white" fontSize={13} fontFamily="monospace" fontWeight="bold">{node.value}</text>
+                        {/* Index */}
+                        <text x={node.x} y={node.y - NODE_R - 8} textAnchor="middle"
+                          fill="#94a3b8" fontSize={10} fontFamily="sans-serif">{i}</text>
+                        {/* Head/Tail labels */}
+                        {isHead && <text x={node.x} y={node.y + NODE_R + 14} textAnchor="middle" fill="#60a5fa" fontSize={9} fontFamily="sans-serif" fontWeight="bold">HEAD</text>}
+                        {isTail && nodes.length > 1 && <text x={node.x} y={node.y + NODE_R + 14} textAnchor="middle" fill="#a78bfa" fontSize={9} fontFamily="sans-serif" fontWeight="bold">TAIL</text>}
+                        {/* Next pointer box */}
+                        <rect x={node.x - NODE_R} y={node.y + NODE_R - 1} width={NODE_R * 2} height={12} rx={2} fill="#0b0f17" stroke="#334155" strokeWidth={1} />
+                        <text x={node.x} y={node.y + NODE_R + 6} textAnchor="middle" dominantBaseline="central" fill="#64748b" fontSize={8} fontFamily="monospace">
+                          {i < nodes.length - 1 ? `→ ${nodes[i + 1]?.value}` : listType === 'circular' ? '→ HEAD' : 'NULL'}
+                        </text>
+                      </g>
+                    );
+                  })}
+
+                  {nodes.length === 0 && (
+                    <text x={350} y={160} textAnchor="middle" fill="#475569" fontSize={16} fontFamily="sans-serif">Empty List — Insert a node to begin</text>
+                  )}
+                </svg>
+              </div>
+            </div>
+
+            {/* Operation Log */}
+            <div className="bg-[#161b22] border border-[#262d38] rounded-xl p-4 space-y-2">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-[#94a3b8]">Operation Log</h2>
+              {log.length === 0 ? (
+                <p className="text-xs text-[#94a3b8]">No operations yet. Execute an operation above.</p>
+              ) : (
+                <div className="space-y-1 max-h-32 overflow-y-auto">
+                  {log.map((entry, i) => (
+                    <div key={i} className={`text-xs font-mono px-2 py-1 rounded ${i === 0 ? 'bg-blue-950/40 border border-blue-700/40 text-blue-200' : 'text-[#94a3b8]'}`}>{entry}</div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Complexity Reference */}
+            <div className="bg-[#161b22] border border-[#262d38] rounded-xl p-4">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-[#94a3b8] mb-3">Time Complexity Reference</h2>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
+                {[
+                  { op: 'Insert Head', c: 'O(1)', col: 'text-emerald-400' },
+                  { op: 'Insert Tail', c: 'O(n)', col: 'text-amber-400' },
+                  { op: 'Delete Head', c: 'O(1)', col: 'text-emerald-400' },
+                  { op: 'Delete Tail', c: 'O(n)', col: 'text-amber-400' },
+                  { op: 'Search', c: 'O(n)', col: 'text-amber-400' },
+                  { op: 'Insert at i', c: 'O(n)', col: 'text-amber-400' },
+                  { op: 'Reverse', c: 'O(n)', col: 'text-amber-400' },
+                  { op: 'Access', c: 'O(n)', col: 'text-rose-400' },
+                ].map(({ op, c, col }) => (
+                  <div key={op} className="bg-[#0b0f17] rounded p-2">
+                    <div className="text-[#94a3b8]">{op}</div>
+                    <div className={`font-mono font-bold ${col}`}>{c}</div>
                   </div>
                 ))}
               </div>
             </div>
-          )}
+          </div>
         </div>
-      </div>
-    </VisualizerLayout>
+      </main>
+    </div>
   );
 };

@@ -11,6 +11,7 @@ import { PracticePage } from './pages/PracticePage';
 import { CpuSchedulingPage } from './pages/os/CpuSchedulingPage';
 import { PageReplacementPage } from './pages/os/PageReplacementPage';
 import { MemoryAllocationPage } from './pages/os/MemoryAllocationPage';
+import { BankersAlgorithmPage } from './pages/os/BankersAlgorithmPage';
 import { SortingVisualizerPage } from './pages/dsa/SortingVisualizerPage';
 import { BSTVisualizerPage } from './pages/dsa/BSTVisualizerPage';
 import { GraphTraversalPage } from './pages/dsa/GraphTraversalPage';
@@ -20,11 +21,15 @@ import { IntelligentDFAGeneratorPage } from './pages/toc/IntelligentDFAGenerator
 import { AutomataConversionsPage } from './pages/toc/AutomataConversionsPage';
 import { FirstFollowPage } from './pages/compiler/FirstFollowPage';
 import { LL1ParserPage } from './pages/compiler/LL1ParserPage';
-import { LogicGatesPage } from './pages/digital/LogicGatesPage';
-import { TCPHandshakePage } from './pages/cn/TCPHandshakePage';
-import { BankersAlgorithmPage } from './pages/os/BankersAlgorithmPage';
+import { CompilerPipelinePage } from './pages/compiler/CompilerPipelinePage';
 import { AttributeClosurePage } from './pages/dbms/AttributeClosurePage';
 import { BPlusTreePage } from './pages/dbms/BPlusTreePage';
+import { LogicGatesPage } from './pages/digital/LogicGatesPage';
+import { KMapPage } from './pages/digital/KMapPage';
+import { TCPHandshakePage } from './pages/cn/TCPHandshakePage';
+import { SlidingWindowPage } from './pages/cn/SlidingWindowPage';
+import { PipeliningPage } from './pages/coa/PipeliningPage';
+import { NotFoundPage } from './pages/NotFoundPage';
 
 export const App: React.FC = () => {
   return (
@@ -41,9 +46,11 @@ export const App: React.FC = () => {
 
             {/* Subject-specific Visualizer Routes */}
             {/* OS Module */}
+            <Route path="/os" element={<Navigate to="/os/cpu-scheduling" replace />} />
             <Route path="/os/cpu-scheduling" element={<CpuSchedulingPage />} />
             <Route path="/os/page-replacement" element={<PageReplacementPage />} />
             <Route path="/os/memory-allocation" element={<MemoryAllocationPage />} />
+            <Route path="/os/fragmentation" element={<MemoryAllocationPage />} />
             <Route path="/os/bankers-algorithm" element={<BankersAlgorithmPage />} />
 
             {/* DSA Module */}
@@ -58,21 +65,29 @@ export const App: React.FC = () => {
             <Route path="/toc/automata-conversions" element={<AutomataConversionsPage />} />
 
             {/* Compiler Design Module */}
+            <Route path="/compiler-design" element={<Navigate to="/compiler-design/pipeline" replace />} />
+            <Route path="/compiler-design/pipeline" element={<CompilerPipelinePage />} />
             <Route path="/compiler-design/first-follow" element={<FirstFollowPage />} />
             <Route path="/compiler-design/ll1-parser" element={<LL1ParserPage />} />
-
-            {/* Digital Logic Module */}
-            <Route path="/digital-logic/logic-gates" element={<LogicGatesPage />} />
 
             {/* DBMS Module */}
             <Route path="/dbms/attribute-closure" element={<AttributeClosurePage />} />
             <Route path="/dbms/b-plus-tree" element={<BPlusTreePage />} />
 
+            {/* Digital Logic Module */}
+            <Route path="/digital-logic/logic-gates" element={<LogicGatesPage />} />
+            <Route path="/digital-logic/k-map" element={<KMapPage />} />
+
             {/* Computer Networks Module */}
             <Route path="/cn/tcp-handshake" element={<TCPHandshakePage />} />
+            <Route path="/cn/sliding-window" element={<SlidingWindowPage />} />
 
-            {/* Fallback to home */}
-            <Route path="*" element={<Navigate to="/" replace />} />
+            {/* COA Module */}
+            <Route path="/coa/pipelining" element={<PipeliningPage />} />
+            <Route path="/coa/cache-mapping" element={<PipeliningPage />} />
+
+            {/* Fallback */}
+            <Route path="*" element={<NotFoundPage />} />
           </Routes>
         </main>
         <Footer />

@@ -1,10 +1,15 @@
-import React, { useState, useEffect } from 'react';
-import { VisualizerLayout } from '@/components/VisualizerLayout';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { OSHeader } from '@/components/OSHeader';
 import { simulate, ALGORITHMS } from '@/engine/scheduling.js';
+import { compareSchedulingRuns, compareAllSchedulingRuns } from '@/engine/compare.js';
 import { PRESETS } from '@/engine/presets.js';
-import { Plus, Trash2, Shuffle } from 'lucide-react';
+import { randomProcesses } from '@/engine/workload.js';
 
-interface Process {
+export const pidColor = (index: number) => `hsl(${Math.round((index * 137.5) % 360)} 50% 40%)`;
+
+const ALL_ALGO_KEYS = ['fcfs', 'sjf', 'srtf', 'priority-np', 'priority-p', 'rr'] as const;
+
+interface ProcessRow {
   pid: string;
   arrival: number;
   burst: number;
@@ -12,38 +17,66 @@ interface Process {
 }
 
 export const CpuSchedulingPage: React.FC = () => {
-  const [algorithm, setAlgorithm] = useState<'fcfs' | 'sjf' | 'srtf' | 'priority-np' | 'priority-p' | 'rr'>('rr');
-  const [quantum, setQuantum] = useState<number>(2);
-  const [processes, setProcesses] = useState<Process[]>([
-    { pid: 'P1', arrival: 0, burst: 5, priority: 2 },
-    { pid: 'P2', arrival: 1, burst: 3, priority: 1 },
-    { pid: 'P3', arrival: 2, burst: 8, priority: 3 },
-    { pid: 'P4', arrival: 3, burst: 6, priority: 2 }
+  // Preset 'cmp-srtf-sjf' matches the user's uploaded Screenshot 2!
+  const [processes, setProcesses] = useState<ProcessRow[]>([
+    { pid: 'P1', arrival: 0, burst: 8, priority: 1 },
+    { pid: 'P2', arrival: 1, burst: 4, priority: 1 },
+    { pid: 'P3', arrival: 2, burst: 9, priority: 1 },
+    { pid: 'P4', arrival: 3, burst: 5, priority: 1 }
   ]);
 
-  const [currentTick, setCurrentTick] = useState<number>(0);
+  const [algoA, setAlgoA] = useState<string>('srtf');
+  const [quantumA, setQuantumA] = useState<number>(4);
+
+  const [compare, setCompare] = useState<boolean>(true);
+  const [algoB, setAlgoB] = useState<string>('sjf');
+  const [quantumB, setQuantumB] = useState<number>(4);
+
+  const [showAll, setShowAll] = useState<boolean>(false);
+  const [seedInput, setSeedInput] = useState<string>('');
+
+  const [currentTick, setCurrentTick] = useState<number>(26); // Default matching screenshot t=26
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
-  const [speed, setSpeed] = useState<number>(1);
+  const [speed, setSpeed] = useState<number>(4); // Default 4 ticks/s matching screenshot
 
-  // Run simulation
-  const simResult = React.useMemo(() => {
+  const ganttContainerRef = useRef<HTMLDivElement>(null);
+
+  // Compute runs
+  const runs = useMemo(() => {
     try {
-      return simulate(processes, algorithm, { quantum });
+      if (showAll) {
+        return ALL_ALGO_KEYS.map((k) =>
+          simulate(processes, k, { quantum: quantumA })
+        );
+      }
+      const runA = simulate(processes, algoA as any, { quantum: quantumA });
+      if (!compare) return [runA];
+      const runB = simulate(processes, algoB as any, { quantum: quantumB });
+      return [runA, runB];
     } catch {
-      return null;
+      return [];
     }
-  }, [processes, algorithm, quantum]);
+  }, [processes, algoA, quantumA, algoB, quantumB, compare, showAll]);
 
-  const makespan = simResult ? simResult.makespan : 0;
-  const currentSnapshot = simResult && simResult.snapshots[currentTick] ? simResult.snapshots[currentTick] : null;
+  const maxMakespan = useMemo(() => {
+    if (!runs.length) return 0;
+    return Math.max(...runs.map((r: any) => r.makespan));
+  }, [runs]);
 
-  // Auto-play clock
+  // Keep tick bounded
+  useEffect(() => {
+    if (currentTick > maxMakespan && maxMakespan > 0) {
+      setCurrentTick(maxMakespan);
+    }
+  }, [maxMakespan, currentTick]);
+
+  // Auto-play timer
   useEffect(() => {
     let timer: any = null;
     if (isPlaying) {
       timer = setInterval(() => {
         setCurrentTick((prev) => {
-          if (prev >= makespan) {
+          if (prev >= maxMakespan) {
             setIsPlaying(false);
             return prev;
           }
@@ -52,259 +85,179 @@ export const CpuSchedulingPage: React.FC = () => {
       }, 1000 / speed);
     }
     return () => clearInterval(timer);
-  }, [isPlaying, makespan, speed]);
+  }, [isPlaying, maxMakespan, speed]);
 
-  const handleReset = () => {
-    setIsPlaying(false);
+  // Preset loading
+  const handleLoadPreset = (presetId: string) => {
+    const p = PRESETS.find((x: any) => x.id === presetId);
+    if (!p) return;
+    if (p.rows) {
+      const mapped: ProcessRow[] = p.rows.map((r: number[], i: number) => ({
+        pid: `P${i + 1}`,
+        arrival: r[0],
+        burst: r[1],
+        priority: r[2] ?? 1,
+      }));
+      setProcesses(mapped);
+    }
+    if (p.algorithm) setAlgoA(p.algorithm);
+    if (p.quantum) setQuantumA(p.quantum);
+    if (p.compare) {
+      setCompare(true);
+      setShowAll(false);
+      if (p.versus?.algorithm) setAlgoB(p.versus.algorithm);
+      if (p.versus?.quantum) setQuantumB(p.versus.quantum);
+    } else if (p.all) {
+      setShowAll(true);
+      setCompare(false);
+    } else {
+      setCompare(false);
+      setShowAll(false);
+    }
     setCurrentTick(0);
+    setIsPlaying(false);
   };
 
-  const handleStepPrev = () => {
+  const handleRandomize = () => {
+    const seed = seedInput ? Number(seedInput) : Math.floor(Math.random() * 90000) + 10000;
+    const rows = randomProcesses({ seed, count: 4 } as any);
+    const mapped: ProcessRow[] = rows.map((r: number[], i: number) => ({
+      pid: `P${i + 1}`,
+      arrival: r[0],
+      burst: r[1],
+      priority: r[2] ?? 1,
+    }));
+    setProcesses(mapped);
+    setCurrentTick(0);
     setIsPlaying(false);
-    setCurrentTick((prev) => Math.max(0, prev - 1));
-  };
-
-  const handleStepNext = () => {
-    setIsPlaying(false);
-    setCurrentTick((prev) => Math.min(makespan, prev + 1));
-  };
-
-  const handleRunToEnd = () => {
-    setIsPlaying(false);
-    setCurrentTick(makespan);
   };
 
   const handleAddProcess = () => {
+    if (processes.length >= 8) return;
     const nextPid = `P${processes.length + 1}`;
     setProcesses([...processes, { pid: nextPid, arrival: 0, burst: 4, priority: 1 }]);
   };
 
   const handleRemoveProcess = (idx: number) => {
     if (processes.length <= 1) return;
-    setProcesses(processes.filter((_, i) => i !== idx));
+    const next = processes.filter((_, i) => i !== idx).map((p, i) => ({
+      ...p,
+      pid: `P${i + 1}`,
+    }));
+    setProcesses(next);
   };
 
-  const handleUpdateProcess = (idx: number, field: keyof Process, val: any) => {
-    const updated = [...processes];
-    updated[idx] = { ...updated[idx], [field]: Number(val) };
-    setProcesses(updated);
+  const handleUpdateProcess = (idx: number, field: keyof ProcessRow, val: number) => {
+    const next = [...processes];
+    next[idx] = { ...next[idx], [field]: Math.max(0, val) };
+    setProcesses(next);
   };
 
-  const handleLoadPreset = (presetId: string) => {
-    const preset = PRESETS.find((p: any) => p.id === presetId);
-    if (preset && preset.rows) {
-      const mapped = preset.rows.map((r: number[], i: number) => ({
-        pid: `P${i + 1}`,
-        arrival: r[0],
-        burst: r[1],
-        priority: r[2]
-      }));
-      setProcesses(mapped);
-      if (preset.algorithm) setAlgorithm(preset.algorithm as any);
-      if (preset.quantum) setQuantum(preset.quantum);
-      setCurrentTick(0);
-      setIsPlaying(false);
+  const primaryRun = runs[0] ?? null;
+
+  // Comparison metrics if comparing
+  const comparison = useMemo(() => {
+    if (compare && runs.length >= 2) {
+      return compareSchedulingRuns(runs[0], runs[1]);
     }
-  };
-
-  const handleRandomize = () => {
-    const count = 4;
-    const generated: Process[] = [];
-    for (let i = 1; i <= count; i++) {
-      generated.push({
-        pid: `P${i}`,
-        arrival: i === 1 ? 0 : Math.floor(Math.random() * 5),
-        burst: Math.floor(Math.random() * 7) + 2,
-        priority: Math.floor(Math.random() * 4) + 1
-      });
+    if (showAll && runs.length > 1) {
+      return compareAllSchedulingRuns(runs);
     }
-    setProcesses(generated);
-    setCurrentTick(0);
-    setIsPlaying(false);
-  };
+    return null;
+  }, [compare, showAll, runs]);
 
-  const pColors: Record<string, string> = {
-    P1: 'bg-blue-600 border-blue-500',
-    P2: 'bg-emerald-600 border-emerald-500',
-    P3: 'bg-purple-600 border-purple-500',
-    P4: 'bg-amber-600 border-amber-500',
-    P5: 'bg-rose-600 border-rose-500',
-    P6: 'bg-cyan-600 border-cyan-500',
-    idle: 'bg-slate-800 border-slate-700 text-slate-500'
-  };
-
-  // Compile event logs
-  const eventsList: string[] = [];
-  if (simResult) {
-    for (let i = 0; i <= currentTick; i++) {
-      const snap = simResult.snapshots[i];
-      if (snap && snap.events) {
-        snap.events.forEach((ev: any) => {
-          eventsList.push(`[t=${i}] ${ev.type || 'Event'}: ${ev.pid ? `${ev.pid} ` : ''}${ev.reason || ''}`);
-        });
-      }
-    }
-  }
+  // Determine priority column visibility
+  const showPriorityCol = useMemo(() => {
+    return (
+      algoA.includes('priority') ||
+      (compare && algoB.includes('priority')) ||
+      showAll
+    );
+  }, [algoA, compare, algoB, showAll]);
 
   return (
-    <VisualizerLayout
-      title="CPU Scheduling Algorithms"
-      subject="Operating Systems"
-      description="Simulate process scheduling policies, visualize Gantt execution blocks, and analyze turnaround, waiting times, and CPU utilization."
-      timeComplexity={algorithm === 'rr' ? 'O(Total Burst)' : 'O(N²)'}
-      spaceComplexity="O(N)"
-      isPlaying={isPlaying}
-      onPlayToggle={() => setIsPlaying(!isPlaying)}
-      onReset={handleReset}
-      onStepPrev={handleStepPrev}
-      onStepNext={handleStepNext}
-      onRunToEnd={handleRunToEnd}
-      currentStep={currentTick}
-      totalSteps={makespan}
-      speed={speed}
-      onSpeedChange={setSpeed}
-      onSeek={(step) => {
-        setIsPlaying(false);
-        setCurrentTick(step);
-      }}
-      statusText={
-        currentTick >= makespan 
-          ? 'Completed' 
-          : currentSnapshot?.running 
-            ? `Running ${currentSnapshot.running}` 
-            : 'CPU Idle'
-      }
-      explanationText="Each unit-time tick evaluates the ready queue according to the scheduling criterion. Preemptive algorithms re-evaluate on each new process arrival or quantum expiration."
-      events={eventsList}
-      leftPanelContent={
-        <div className="space-y-4">
-          {/* Algorithm Picker */}
-          <div>
-            <label className="text-xs font-semibold text-slate-300 block mb-1">
-              Scheduling Policy
-            </label>
-            <select
-              value={algorithm}
-              onChange={(e: any) => {
-                setAlgorithm(e.target.value);
-                setCurrentTick(0);
-                setIsPlaying(false);
-              }}
-              className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-slate-100 focus:outline-none focus:border-blue-500"
-            >
-              {Object.values(ALGORITHMS).map((algo: any) => (
-                <option key={algo.id} value={algo.id}>
-                  {algo.label}
-                </option>
-              ))}
-            </select>
-          </div>
+    <div className="min-h-screen bg-[#0e1116] text-[#e6e9ee] flex flex-col font-sans">
+      <OSHeader currentTab="scheduling" />
 
-          {/* Quantum input for RR */}
-          {algorithm === 'rr' && (
-            <div>
-              <label className="text-xs font-semibold text-slate-300 block mb-1">
-                Time Quantum (ticks)
-              </label>
-              <input
-                type="number"
-                min={1}
-                max={10}
-                value={quantum}
-                onChange={(e) => setQuantum(Math.max(1, Number(e.target.value)))}
-                className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-slate-100 focus:outline-none focus:border-blue-500"
-              />
-            </div>
-          )}
-
-          {/* Presets & Randomize */}
-          <div className="flex items-center gap-2 pt-1">
-            <button
-              onClick={handleRandomize}
-              className="flex-1 py-1.5 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold flex items-center justify-center gap-1.5 border border-slate-700"
-            >
-              <Shuffle className="w-3.5 h-3.5" />
-              <span>Randomize</span>
-            </button>
-            <select
-              onChange={(e) => e.target.value && handleLoadPreset(e.target.value)}
-              defaultValue=""
-              className="flex-1 bg-slate-900 border border-slate-700 rounded-lg p-1.5 text-xs text-slate-300 focus:outline-none"
-            >
-              <option value="" disabled>Load Preset...</option>
-              {PRESETS.filter((p: any) => p.rows).map((p: any) => (
-                <option key={p.id} value={p.id}>{p.label}</option>
-              ))}
-            </select>
-          </div>
-
-          {/* Process Table Input */}
-          <div className="pt-2">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
-                Processes ({processes.length})
-              </span>
-              <button
-                onClick={handleAddProcess}
-                disabled={processes.length >= 6}
-                className="text-xs text-blue-400 hover:text-blue-300 flex items-center gap-1 disabled:opacity-40"
+      <main className="max-w-[1440px] w-full mx-auto p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* ================= LEFT COLUMN: Workload Configuration ================= */}
+        <div className="lg:col-span-4 flex flex-col gap-4">
+          <section className="bg-[#161b22] border border-[#262d38] rounded-[10px] p-4 text-[14px]">
+            {/* Header with Preset */}
+            <div className="flex items-center justify-between gap-2 mb-3 pb-2 border-b border-[#262d38]">
+              <h2 className="text-[15px] font-bold text-white tracking-tight m-0">Workload</h2>
+              <select
+                onChange={(e) => e.target.value && handleLoadPreset(e.target.value)}
+                defaultValue="cmp-srtf-sjf"
+                className="bg-[#161b22] border border-[#262d38] rounded-md px-2.5 py-1 text-xs text-[#e6e9ee] max-w-[190px] truncate focus:outline-none focus:border-[#6f9bff]"
               >
-                <Plus className="w-3.5 h-3.5" /> Add Process
-              </button>
+                <option value="" disabled>Load an example...</option>
+                {PRESETS.map((p: any) => (
+                  <option key={p.id} value={p.id}>{p.label}</option>
+                ))}
+              </select>
             </div>
 
-            <div className="overflow-x-auto border border-slate-800 rounded-lg">
-              <table className="w-full text-left text-xs font-mono">
-                <thead className="bg-slate-900/90 text-slate-400 border-b border-slate-800">
-                  <tr>
-                    <th className="p-2">PID</th>
-                    <th className="p-2">Arrival</th>
-                    <th className="p-2">Burst</th>
-                    <th className="p-2">Priority</th>
-                    <th className="p-2 text-center">Del</th>
+            {/* Process Table */}
+            <div className="overflow-x-auto mb-3">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="text-[#97a1b0] border-b border-[#262d38]">
+                    <th className="pb-2 font-semibold">Process</th>
+                    <th className="pb-2 font-semibold">Arrival</th>
+                    <th className="pb-2 font-semibold">Burst</th>
+                    {showPriorityCol && <th className="pb-2 font-semibold">Priority</th>}
+                    <th className="pb-2 text-right"></th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800/60">
+                <tbody className="divide-y divide-[#262d38]/50">
                   {processes.map((p, idx) => (
-                    <tr key={p.pid} className="hover:bg-slate-900/40">
-                      <td className="p-2 font-bold text-white flex items-center gap-1.5">
-                        <span className={`w-2.5 h-2.5 rounded-full ${pColors[p.pid] ? pColors[p.pid].split(' ')[0] : 'bg-slate-500'}`}></span>
-                        {p.pid}
+                    <tr key={p.pid} className="hover:bg-[#1e242d]/30">
+                      <td className="py-1.5 pr-2">
+                        <span
+                          className="os-pill shadow-sm"
+                          style={{ background: pidColor(idx) }}
+                        >
+                          {p.pid}
+                        </span>
                       </td>
-                      <td className="p-1">
+                      <td className="py-1.5 pr-2">
                         <input
                           type="number"
                           min={0}
                           value={p.arrival}
-                          onChange={(e) => handleUpdateProcess(idx, 'arrival', e.target.value)}
-                          className="w-12 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-xs text-white"
+                          onChange={(e) => handleUpdateProcess(idx, 'arrival', Number(e.target.value))}
+                          className="w-14 bg-[#161b22] border border-[#262d38] rounded px-2 py-1 text-xs text-center font-mono focus:outline-none focus:border-[#6f9bff]"
                         />
                       </td>
-                      <td className="p-1">
+                      <td className="py-1.5 pr-2">
                         <input
                           type="number"
                           min={1}
                           value={p.burst}
-                          onChange={(e) => handleUpdateProcess(idx, 'burst', e.target.value)}
-                          className="w-12 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-xs text-white"
+                          onChange={(e) => handleUpdateProcess(idx, 'burst', Number(e.target.value))}
+                          className="w-14 bg-[#161b22] border border-[#262d38] rounded px-2 py-1 text-xs text-center font-mono focus:outline-none focus:border-[#6f9bff]"
                         />
                       </td>
-                      <td className="p-1">
-                        <input
-                          type="number"
-                          min={1}
-                          value={p.priority}
-                          onChange={(e) => handleUpdateProcess(idx, 'priority', e.target.value)}
-                          className="w-12 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-xs text-white"
-                        />
-                      </td>
-                      <td className="p-1 text-center">
+                      {showPriorityCol && (
+                        <td className="py-1.5 pr-2">
+                          <input
+                            type="number"
+                            min={1}
+                            value={p.priority}
+                            onChange={(e) => handleUpdateProcess(idx, 'priority', Number(e.target.value))}
+                            className="w-14 bg-[#161b22] border border-[#262d38] rounded px-2 py-1 text-xs text-center font-mono focus:outline-none focus:border-[#6f9bff]"
+                          />
+                        </td>
+                      )}
+                      <td className="py-1.5 text-right">
                         <button
                           onClick={() => handleRemoveProcess(idx)}
                           disabled={processes.length <= 1}
-                          className="text-slate-500 hover:text-rose-400 disabled:opacity-30"
+                          className="w-6 h-6 rounded flex items-center justify-center text-[#97a1b0] hover:text-[#ff8a80] hover:bg-[#262d38] disabled:opacity-20 transition-colors"
+                          title="Remove process"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          ×
                         </button>
                       </td>
                     </tr>
@@ -312,135 +265,647 @@ export const CpuSchedulingPage: React.FC = () => {
                 </tbody>
               </table>
             </div>
-          </div>
+
+            <button
+              onClick={handleAddProcess}
+              disabled={processes.length >= 8}
+              className="text-xs text-white bg-[#1e242d] hover:bg-[#262d38] border border-[#262d38] rounded-md px-3 py-1.5 font-medium transition-colors disabled:opacity-40"
+            >
+              + Add process
+            </button>
+
+            {/* Random Workload Row */}
+            <div className="flex items-center gap-3 mt-4 pt-3 border-t border-[#262d38] text-xs">
+              <button
+                onClick={handleRandomize}
+                className="bg-[#161b22] hover:bg-[#1e242d] border border-[#262d38] rounded-md px-3 py-1.5 font-medium text-[#e6e9ee] transition-colors"
+              >
+                Random workload
+              </button>
+              <div className="flex items-center gap-1.5 text-[#97a1b0]">
+                <span>Seed</span>
+                <input
+                  type="number"
+                  placeholder="auto"
+                  value={seedInput}
+                  onChange={(e) => setSeedInput(e.target.value)}
+                  className="w-16 bg-[#161b22] border border-[#262d38] rounded px-2 py-1 text-xs font-mono text-[#e6e9ee] focus:outline-none focus:border-[#6f9bff]"
+                />
+              </div>
+            </div>
+
+            {/* Algorithm A Selection */}
+            <div className="mt-4 pt-3 border-t border-[#262d38] space-y-3">
+              <div>
+                <label className="text-xs text-[#97a1b0] block mb-1 font-medium">
+                  {compare ? 'Algorithm A' : 'Algorithm'}
+                </label>
+                <div className="flex gap-2">
+                  <select
+                    value={algoA}
+                    onChange={(e) => setAlgoA(e.target.value)}
+                    className="flex-1 bg-[#161b22] border border-[#262d38] rounded-md px-2.5 py-1.5 text-xs text-[#e6e9ee] focus:outline-none focus:border-[#6f9bff]"
+                  >
+                    {Object.values(ALGORITHMS).map((a: any) => (
+                      <option key={a.id} value={a.id}>{a.label}</option>
+                    ))}
+                  </select>
+                  {algoA === 'rr' && (
+                    <div className="flex items-center gap-1 text-xs">
+                      <span className="text-[#97a1b0]">q:</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={20}
+                        value={quantumA}
+                        onChange={(e) => setQuantumA(Math.max(1, Number(e.target.value)))}
+                        className="w-14 bg-[#161b22] border border-[#262d38] rounded px-2 py-1 text-xs font-mono text-center focus:outline-none focus:border-[#6f9bff]"
+                      />
+                    </div>
+                  )}
+                </div>
+                <p className="text-[11px] text-[#97a1b0] mt-1.5 leading-relaxed">
+                  {(ALGORITHMS as any)[algoA]?.hint}
+                </p>
+              </div>
+
+              {/* Toggles */}
+              <div className="pt-2 space-y-2 border-t border-[#262d38]/60 text-xs">
+                <label className="flex items-center gap-2 cursor-pointer select-none text-[#e6e9ee]">
+                  <input
+                    type="checkbox"
+                    checked={showAll}
+                    onChange={(e) => {
+                      setShowAll(e.target.checked);
+                      if (e.target.checked) setCompare(false);
+                    }}
+                    className="rounded bg-[#161b22] border-[#262d38] text-blue-500 focus:ring-0 w-3.5 h-3.5"
+                  />
+                  <span>Show result of all algorithms on this example</span>
+                </label>
+
+                {!showAll && (
+                  <label className="flex items-center gap-2 cursor-pointer select-none text-[#e6e9ee]">
+                    <input
+                      type="checkbox"
+                      checked={compare}
+                      onChange={(e) => setCompare(e.target.checked)}
+                      className="rounded bg-[#161b22] border-[#262d38] text-blue-500 focus:ring-0 w-3.5 h-3.5"
+                    />
+                    <span>Compare with a second algorithm</span>
+                  </label>
+                )}
+              </div>
+
+              {/* Algorithm B when comparing */}
+              {compare && !showAll && (
+                <div className="pt-3 border-t border-[#262d38] space-y-1.5">
+                  <label className="text-xs text-[#97a1b0] block font-medium">
+                    Algorithm B
+                  </label>
+                  <div className="flex gap-2">
+                    <select
+                      value={algoB}
+                      onChange={(e) => setAlgoB(e.target.value)}
+                      className="flex-1 bg-[#161b22] border border-[#262d38] rounded-md px-2.5 py-1.5 text-xs text-[#e6e9ee] focus:outline-none focus:border-[#6f9bff]"
+                    >
+                      {Object.values(ALGORITHMS).map((a: any) => (
+                        <option key={a.id} value={a.id}>{a.label}</option>
+                      ))}
+                    </select>
+                    {algoB === 'rr' && (
+                      <div className="flex items-center gap-1 text-xs">
+                        <span className="text-[#97a1b0]">q:</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={20}
+                          value={quantumB}
+                          onChange={(e) => setQuantumB(Math.max(1, Number(e.target.value)))}
+                          className="w-14 bg-[#161b22] border border-[#262d38] rounded px-2 py-1 text-xs font-mono text-center focus:outline-none focus:border-[#6f9bff]"
+                        />
+                      </div>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-[#97a1b0] mt-1 leading-relaxed">
+                    {(ALGORITHMS as any)[algoB]?.hint}
+                  </p>
+                </div>
+              )}
+            </div>
+          </section>
         </div>
-      }
-    >
-      <div className="w-full space-y-6">
-        {/* Animated Gantt Chart */}
-        <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-4">
-          <div className="flex items-center justify-between mb-3 text-xs font-mono">
-            <span className="text-slate-400 font-semibold uppercase">Execution Gantt Chart</span>
-            <span className="text-blue-400">Current Tick: t = {currentTick}</span>
-          </div>
 
-          {/* Timeline visualization */}
-          <div className="relative pt-2 pb-6 overflow-x-auto">
-            <div className="flex min-w-[500px] h-12 border border-slate-800 rounded-lg overflow-hidden bg-slate-950">
-              {simResult?.gantt.map((block: any, idx: number) => {
-                const isPast = block.end <= currentTick;
-                const isCurrent = block.start <= currentTick && currentTick < block.end;
-                const widthPercent = ((block.end - block.start) / Math.max(1, makespan)) * 100;
+        {/* ================= RIGHT COLUMN: Gantt, Now, Results ================= */}
+        <div className="lg:col-span-8 flex flex-col gap-4">
+          {/* Card 1: Gantt Chart */}
+          <section className="bg-[#161b22] border border-[#262d38] rounded-[10px] p-5 shadow-sm">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-[15px] font-bold text-white tracking-tight m-0">Gantt chart</h2>
+              <span className="font-mono text-sm font-semibold text-[#6f9bff]">
+                t = {currentTick}
+              </span>
+            </div>
 
-                const colorClass = block.pid ? (pColors[block.pid] || 'bg-blue-600') : pColors.idle;
+            {/* Gantt Lanes Scroll Area */}
+            <div ref={ganttContainerRef} className="overflow-x-auto pb-3 space-y-4">
+              {runs.map((run: any, laneIdx: number) => {
+                const laneLetter = 'ABCDEF'[laneIdx] ?? String(laneIdx + 1);
+                const laneTagClass = laneIdx === 0 ? 'a' : laneIdx === 1 ? 'b' : 'other';
+                const span = Math.max(1, maxMakespan);
+                const unit = Math.min(48, Math.max(14, 560 / span));
+                const width = span * unit + 30;
+                const bounds = [0, ...run.gantt.map((g: any) => g.end)];
 
                 return (
-                  <div
-                    key={idx}
-                    style={{ width: `${widthPercent}%` }}
-                    className={`h-full border-r border-slate-900/60 flex flex-col items-center justify-center font-mono text-xs font-bold text-white transition-opacity ${colorClass} ${
-                      isPast || isCurrent ? 'opacity-100' : 'opacity-20'
-                    } ${isCurrent ? 'ring-2 ring-blue-400 ring-inset animate-pulse' : ''}`}
-                  >
-                    <span>{block.pid || 'Idle'}</span>
-                    <span className="text-[9px] opacity-75">{block.end - block.start}ms</span>
+                  <div key={laneIdx} className="space-y-1.5 min-w-[500px]">
+                    {(compare || showAll) && (
+                      <div className="flex items-center gap-2 text-xs font-semibold text-[#e6e9ee]">
+                        <span className={`os-lane-tag ${laneTagClass}`}>{laneLetter}</span>
+                        <span>{run.label}{run.quantum ? ` (q=${run.quantum})` : ''}</span>
+                      </div>
+                    )}
+
+                    <svg
+                      width={width}
+                      height={76}
+                      viewBox={`0 0 ${width} 76`}
+                      className="block select-none overflow-visible"
+                    >
+                      <defs>
+                        <pattern
+                          id={`hatch-idle-${laneIdx}`}
+                          width="8"
+                          height="8"
+                          patternUnits="userSpaceOnUse"
+                          patternTransform="rotate(45)"
+                        >
+                          <line x1="0" y1="0" x2="0" y2="8" stroke="#97a1b0" strokeWidth="2" strokeOpacity="0.4" />
+                        </pattern>
+                      </defs>
+
+                      {/* Track background */}
+                      <rect
+                        x={12}
+                        y={8}
+                        width={run.makespan * unit}
+                        height={40}
+                        rx={4}
+                        fill="#1e242d"
+                      />
+
+                      {/* Execution segments */}
+                      {run.gantt.map((g: any, gIdx: number) => {
+                        const idle = g.pid === null;
+                        const pIdx = idle ? -1 : Number(g.pid.replace('P', '')) - 1;
+                        const shownWidth = Math.min(
+                          Math.max(currentTick - g.start, 0),
+                          g.end - g.start
+                        ) * unit;
+                        const x = 12 + g.start * unit;
+
+                        if (shownWidth <= 0) return null;
+
+                        return (
+                          <g key={gIdx}>
+                            <rect
+                              x={x}
+                              y={8}
+                              width={shownWidth}
+                              height={40}
+                              rx={4}
+                              fill={idle ? `url(#hatch-idle-${laneIdx})` : pidColor(pIdx)}
+                              className="transition-all duration-75"
+                            />
+                            {shownWidth >= 20 && (
+                              <text
+                                x={x + shownWidth / 2}
+                                y={28}
+                                textAnchor="middle"
+                                dominantBaseline="central"
+                                fill={idle ? '#97a1b0' : '#ffffff'}
+                                fontWeight={700}
+                                fontSize={12}
+                                fontFamily="system-ui, sans-serif"
+                                pointerEvents="none"
+                              >
+                                {idle ? 'idle' : g.pid}
+                              </text>
+                            )}
+                          </g>
+                        );
+                      })}
+
+                      {/* Time axis */}
+                      <line
+                        x1={12}
+                        x2={12 + run.makespan * unit}
+                        y1={52}
+                        y2={52}
+                        stroke="#97a1b0"
+                        strokeOpacity="0.5"
+                      />
+
+                      {/* Axis ticks at boundaries */}
+                      {bounds.map((t: number, bIdx: number) => {
+                        const tx = 12 + t * unit;
+                        return (
+                          <g key={bIdx}>
+                            <line
+                              x1={tx}
+                              x2={tx}
+                              y1={52}
+                              y2={57}
+                              stroke="#97a1b0"
+                              strokeOpacity="0.7"
+                            />
+                            <text
+                              x={tx}
+                              y={70}
+                              textAnchor="middle"
+                              fill="#97a1b0"
+                              fontSize={11}
+                              fontFamily="monospace"
+                              fontWeight={500}
+                            >
+                              {t}
+                            </text>
+                          </g>
+                        );
+                      })}
+
+                      {/* Playhead marker */}
+                      <line
+                        x1={12 + Math.min(currentTick, run.makespan) * unit}
+                        x2={12 + Math.min(currentTick, run.makespan) * unit}
+                        y1={4}
+                        y2={57}
+                        stroke="#6f9bff"
+                        strokeWidth="2"
+                      />
+                    </svg>
                   </div>
                 );
               })}
             </div>
 
-            {/* Time labels under Gantt */}
-            <div className="flex justify-between text-[10px] font-mono text-slate-500 mt-1 px-1">
-              <span>0</span>
-              <span>{Math.round(makespan / 2)}</span>
-              <span>{makespan}</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Current State Indicator: Running & Ready Queue */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {/* Running Process Card */}
-          <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-4">
-            <span className="text-xs text-slate-400 font-semibold uppercase block mb-2 font-mono">
-              CPU In-Flight
-            </span>
-            {currentSnapshot?.running ? (
-              <div className="flex items-center gap-3">
-                <div className={`w-10 h-10 rounded-lg flex items-center justify-center font-bold text-white ${pColors[currentSnapshot.running]}`}>
-                  {currentSnapshot.running}
+            {/* Transport controls matching screenshot */}
+            <div className="pt-3 border-t border-[#262d38] flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+                {/* Control buttons */}
+                <div className="flex items-center gap-1.5">
+                  <button
+                    onClick={() => { setIsPlaying(false); setCurrentTick(0); }}
+                    className="px-3 py-1.5 rounded-md bg-[#161b22] hover:bg-[#1e242d] border border-[#262d38] text-[#e6e9ee] font-medium transition-colors"
+                  >
+                    Reset
+                  </button>
+                  <button
+                    onClick={() => { setIsPlaying(false); setCurrentTick((t) => Math.max(0, t - 1)); }}
+                    disabled={currentTick <= 0}
+                    className="px-3 py-1.5 rounded-md bg-[#161b22] hover:bg-[#1e242d] border border-[#262d38] text-[#e6e9ee] font-medium disabled:opacity-40 transition-colors"
+                  >
+                    Step −
+                  </button>
+                  <button
+                    onClick={() => {
+                      if (currentTick >= maxMakespan) {
+                        setCurrentTick(0);
+                        setIsPlaying(true);
+                      } else {
+                        setIsPlaying(!isPlaying);
+                      }
+                    }}
+                    className="px-4 py-1.5 rounded-md bg-[#2456d6] hover:bg-blue-600 text-white font-semibold shadow-sm transition-all flex items-center gap-1"
+                  >
+                    {isPlaying ? 'Pause' : currentTick >= maxMakespan ? 'Replay' : 'Play'}
+                  </button>
+                  <button
+                    onClick={() => { setIsPlaying(false); setCurrentTick((t) => Math.min(maxMakespan, t + 1)); }}
+                    disabled={currentTick >= maxMakespan}
+                    className="px-3 py-1.5 rounded-md bg-[#161b22] hover:bg-[#1e242d] border border-[#262d38] text-[#e6e9ee] font-medium disabled:opacity-40 transition-colors"
+                  >
+                    Step +
+                  </button>
+                  <button
+                    onClick={() => { setIsPlaying(false); setCurrentTick(maxMakespan); }}
+                    disabled={currentTick >= maxMakespan}
+                    className="px-3 py-1.5 rounded-md bg-[#161b22] hover:bg-[#1e242d] border border-[#262d38] text-[#e6e9ee] font-medium disabled:opacity-40 transition-colors"
+                  >
+                    End
+                  </button>
                 </div>
+
+                {/* Speed control */}
+                <div className="flex items-center gap-2 text-[#97a1b0]">
+                  <span>Speed</span>
+                  <input
+                    type="range"
+                    min={1}
+                    max={10}
+                    value={speed}
+                    onChange={(e) => setSpeed(Number(e.target.value))}
+                    className="w-24 accent-blue-500 cursor-pointer"
+                  />
+                  <span className="font-mono text-xs min-w-[54px]">{speed} ticks/s</span>
+                </div>
+              </div>
+
+              {/* Scrubber slider matching Screenshot 2 */}
+              <input
+                type="range"
+                min={0}
+                max={maxMakespan}
+                value={currentTick}
+                onChange={(e) => {
+                  setIsPlaying(false);
+                  setCurrentTick(Number(e.target.value));
+                }}
+                className="w-full accent-blue-500 cursor-pointer h-1.5 bg-[#1e242d] rounded appearance-none"
+              />
+            </div>
+          </section>
+
+          {/* Card 2: Now State */}
+          {primaryRun && (
+            <section className="bg-[#161b22] border border-[#262d38] rounded-[10px] p-5 shadow-sm">
+              <h2 className="text-[15px] font-bold text-white tracking-tight mb-3">Now</h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 text-xs">
+                {/* CPU State */}
                 <div>
-                  <div className="text-sm font-bold text-white">{currentSnapshot.running} Executing</div>
-                  <div className="text-xs font-mono text-slate-400">
-                    Remaining: {currentSnapshot.remaining[currentSnapshot.running]} ticks
+                  <h3 className="text-[#97a1b0] uppercase font-semibold text-[11px] tracking-wider mb-2">CPU</h3>
+                  {(() => {
+                    const snap = primaryRun.snapshots[currentTick];
+                    if (!snap || !snap.running) {
+                      return (
+                        <span className="text-[#97a1b0] italic">
+                          {currentTick >= primaryRun.makespan ? 'Finished' : 'Idle'}
+                        </span>
+                      );
+                    }
+                    const pIdx = Number(snap.running.replace('P', '')) - 1;
+                    return (
+                      <div className="flex items-center gap-2">
+                        <span className="os-pill" style={{ background: pidColor(pIdx) }}>
+                          {snap.running}
+                        </span>
+                        <span className="text-[#97a1b0] font-mono">
+                          {snap.remaining[snap.running]} left
+                        </span>
+                      </div>
+                    );
+                  })()}
+                </div>
+
+                {/* Ready Queue */}
+                <div>
+                  <h3 className="text-[#97a1b0] uppercase font-semibold text-[11px] tracking-wider mb-2">
+                    {algoA === 'rr' ? 'Ready queue (front first)' : 'Ready queue'}
+                  </h3>
+                  {(() => {
+                    const snap = primaryRun.snapshots[currentTick];
+                    if (!snap || !snap.ready || snap.ready.length === 0) {
+                      return <span className="text-[#97a1b0] italic">Empty</span>;
+                    }
+                    return (
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {snap.ready.map((pid: string) => {
+                          const pIdx = Number(pid.replace('P', '')) - 1;
+                          return (
+                            <span key={pid} className="os-pill" style={{ background: pidColor(pIdx) }}>
+                              {pid}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+                </div>
+
+                {/* Recent Events at this tick */}
+                <div className="sm:col-span-2 md:col-span-1">
+                  <h3 className="text-[#97a1b0] uppercase font-semibold text-[11px] tracking-wider mb-2">
+                    Events at t = {currentTick}
+                  </h3>
+                  {(() => {
+                    const snap = primaryRun.snapshots[currentTick];
+                    if (!snap || !snap.events || snap.events.length === 0) {
+                      return <span className="text-[#97a1b0] italic">No state changes</span>;
+                    }
+                    return (
+                      <ul className="space-y-1 font-mono text-[11px]">
+                        {snap.events.map((ev: any, i: number) => (
+                          <li key={i} className="text-[#e6e9ee] flex items-center gap-1.5">
+                            <span className="text-blue-400">›</span>
+                            <span>
+                              {ev.pid ? `${ev.pid} ` : ''}
+                              {ev.type === 'arrive' && 'arrives'}
+                              {ev.type === 'dispatch' && 'gets CPU'}
+                              {ev.type === 'complete' && 'completes'}
+                              {ev.type === 'preempt' && (ev.reason === 'quantum' ? 'quantum expired' : 'preempted')}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    );
+                  })()}
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* Card 3: Results (EXACTLY matching Screenshot 5!) */}
+          {primaryRun && (
+            <section className="bg-[#161b22] border border-[#262d38] rounded-[10px] p-5 shadow-sm space-y-5">
+              <div className="flex items-center justify-between pb-2 border-b border-[#262d38]">
+                <h2 className="text-[15px] font-bold text-white tracking-tight m-0">
+                  Per-process results and metrics
+                </h2>
+                <span className="text-xs text-[#97a1b0]">
+                  {primaryRun.label}
+                </span>
+              </div>
+
+              {/* 6 Metric Summary Boxes */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                <div className="os-stat-card">
+                  <span className="label">Avg waiting</span>
+                  <span className="value">{primaryRun.metrics.avgWaiting.toFixed(2)}</span>
+                </div>
+                <div className="os-stat-card">
+                  <span className="label">Avg turnaround</span>
+                  <span className="value">{primaryRun.metrics.avgTurnaround.toFixed(1).replace('.0', '')}</span>
+                </div>
+                <div className="os-stat-card">
+                  <span className="label">Avg response</span>
+                  <span className="value">{primaryRun.metrics.avgResponse.toFixed(2)}</span>
+                </div>
+                <div className="os-stat-card">
+                  <span className="label">CPU utilization</span>
+                  <span className="value">{primaryRun.metrics.cpuUtilization.toFixed(1)}%</span>
+                </div>
+                <div className="os-stat-card">
+                  <span className="label">Context switches</span>
+                  <span className="value">{primaryRun.metrics.contextSwitches}</span>
+                </div>
+                <div className="os-stat-card">
+                  <span className="label">Total time</span>
+                  <span className="value">{primaryRun.makespan}</span>
+                </div>
+              </div>
+
+              {/* Process Table with Progress Bar matching Screenshot 5 */}
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm border-collapse">
+                  <thead>
+                    <tr className="text-xs text-[#97a1b0] border-b border-[#262d38]">
+                      <th className="pb-2.5 font-semibold">Process</th>
+                      <th className="pb-2.5 font-semibold">State</th>
+                      <th className="pb-2.5 font-semibold">Progress</th>
+                      <th className="pb-2.5 font-semibold text-right">Done at</th>
+                      <th className="pb-2.5 font-semibold text-right">Turnaround</th>
+                      <th className="pb-2.5 font-semibold text-right">Waiting</th>
+                      <th className="pb-2.5 font-semibold text-right">Response</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#262d38]/60 font-mono text-xs">
+                    {primaryRun.processes.map((p: any, idx: number) => {
+                      const snap = primaryRun.snapshots[currentTick];
+                      let state = 'not arrived';
+                      let left = p.burst;
+
+                      if (snap) {
+                        left = snap.remaining[p.pid] ?? p.burst;
+                        if (snap.running === p.pid) state = 'running';
+                        else if (snap.ready?.includes(p.pid)) state = 'ready';
+                        else if (left === 0) state = 'done';
+                      }
+
+                      const donePct = Math.min(100, Math.max(0, ((p.burst - left) / p.burst) * 100));
+
+                      const stateColor =
+                        state === 'done'
+                          ? 'text-[#5fd39a]'
+                          : state === 'running'
+                          ? 'text-[#6f9bff]'
+                          : state === 'ready'
+                          ? 'text-[#e0b04a]'
+                          : 'text-[#97a1b0]';
+
+                      return (
+                        <tr key={p.pid} className="hover:bg-[#1e242d]/30">
+                          <td className="py-2.5 pr-2 font-sans">
+                            <span
+                              className="os-pill"
+                              style={{ background: pidColor(idx) }}
+                            >
+                              {p.pid}
+                            </span>
+                          </td>
+                          <td className={`py-2.5 pr-3 font-semibold ${stateColor}`}>
+                            {state}
+                          </td>
+                          <td className="py-2.5 pr-3">
+                            <div className="w-24 h-2 bg-[#1e242d] rounded-full overflow-hidden">
+                              <div
+                                className="h-full bg-[#3b82f6] rounded-full transition-all duration-150"
+                                style={{ width: `${donePct}%` }}
+                              />
+                            </div>
+                          </td>
+                          <td className="py-2.5 pr-2 text-right text-[#e6e9ee]">{p.completion}</td>
+                          <td className="py-2.5 pr-2 text-right text-[#e6e9ee]">{p.turnaround}</td>
+                          <td className="py-2.5 pr-2 text-right text-[#e6e9ee]">{p.waiting}</td>
+                          <td className="py-2.5 text-right text-[#e6e9ee]">{p.response}</td>
+                        </tr>
+                      );
+                    })}
+
+                    {/* Average Row */}
+                    <tr className="border-t-2 border-[#262d38] font-bold text-xs bg-[#1e242d]/20">
+                      <td colSpan={3} className="py-3 font-sans text-white">Average</td>
+                      <td className="py-3 pr-2 text-right text-[#97a1b0]">–</td>
+                      <td className="py-3 pr-2 text-right text-white">
+                        {primaryRun.metrics.avgTurnaround.toFixed(1).replace('.0', '')}
+                      </td>
+                      <td className="py-3 pr-2 text-right text-white">
+                        {primaryRun.metrics.avgWaiting.toFixed(2)}
+                      </td>
+                      <td className="py-3 text-right text-white">
+                        {primaryRun.metrics.avgResponse.toFixed(2)}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Side-by-side comparison tables if comparing */}
+              {comparison && compare && runs.length >= 2 && (
+                <div className="pt-4 border-t border-[#262d38] space-y-4">
+                  <div className="bg-[#1e242d] border border-blue-900/40 rounded-lg p-3 text-xs text-[#e6e9ee]">
+                    <span className="font-semibold text-blue-400">Verdict: </span>
+                    <span>{comparison.verdict}</span>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs font-mono border-collapse">
+                      <thead>
+                        <tr className="text-[#97a1b0] border-b border-[#262d38]">
+                          <th className="pb-2 text-left font-sans font-semibold">Metric</th>
+                          <th className="pb-2 text-center font-sans font-semibold">
+                            <span className="os-lane-tag a mr-1">A</span> {runs[0].label}
+                          </th>
+                          <th className="pb-2 text-center font-sans font-semibold">
+                            <span className="os-lane-tag b mr-1">B</span> {runs[1].label}
+                          </th>
+                          <th className="pb-2 text-right font-sans font-semibold">Difference (B − A)</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#262d38]/50">
+                        {comparison.metrics.map((m: any) => (
+                          <tr key={m.key} className="hover:bg-[#1e242d]/30">
+                            <td className="py-2 text-[#e6e9ee] font-sans">{m.label}</td>
+                            <td className={`py-2 text-center ${m.winner === 0 ? 'text-[#5fd39a] font-bold bg-[#5fd39a]/10 rounded' : 'text-[#e6e9ee]'}`}>
+                              {m.key === 'cpuUtilization' ? `${m.a.toFixed(1)}%` : m.a.toFixed(2).replace(/\.00$/, '')}
+                            </td>
+                            <td className={`py-2 text-center ${m.winner === 1 ? 'text-[#5fd39a] font-bold bg-[#5fd39a]/10 rounded' : 'text-[#e6e9ee]'}`}>
+                              {m.key === 'cpuUtilization' ? `${m.b.toFixed(1)}%` : m.b.toFixed(2).replace(/\.00$/, '')}
+                            </td>
+                            <td className="py-2 text-right text-[#97a1b0]">
+                              {m.delta === 0 ? '0' : `${m.delta > 0 ? '+' : ''}${m.delta.toFixed(2).replace(/\.00$/, '')}`}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* WHY IT MATTERS Education Section */}
+              <div className="pt-4 border-t border-[#262d38] space-y-2">
+                <h3 className="text-xs font-bold text-[#2dd4bf] uppercase tracking-wider">
+                  WHY THESE METRICS MATTER
+                </h3>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs text-[#97a1b0] leading-relaxed">
+                  <div className="bg-[#1e242d]/60 rounded-lg p-3">
+                    <span className="text-white font-semibold block mb-1">Turnaround vs Waiting</span>
+                    Turnaround time is the total life of a job from arrival to completion. Waiting time isolates how long the process spent sitting idle in the ready queue.
+                  </div>
+                  <div className="bg-[#1e242d]/60 rounded-lg p-3">
+                    <span className="text-white font-semibold block mb-1">Preemption Trade-offs</span>
+                    Preemptive algorithms like SRTF reduce average turnaround by bumping long jobs, but increase context switches and CPU scheduling overhead.
+                  </div>
+                  <div className="bg-[#1e242d]/60 rounded-lg p-3">
+                    <span className="text-white font-semibold block mb-1">Response Time (RT)</span>
+                    Crucial for interactive systems. Measures how fast the user gets the first feedback after initiating a request, even if the total job takes longer.
                   </div>
                 </div>
               </div>
-            ) : (
-              <div className="text-xs text-slate-500 italic py-2">
-                {currentTick >= makespan ? 'All processes finished.' : 'CPU is currently idle.'}
-              </div>
-            )}
-          </div>
-
-          {/* Ready Queue Card */}
-          <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-4">
-            <span className="text-xs text-slate-400 font-semibold uppercase block mb-2 font-mono">
-              Ready Queue (Ordered)
-            </span>
-            <div className="flex items-center gap-2 flex-wrap">
-              {currentSnapshot?.ready && currentSnapshot.ready.length > 0 ? (
-                currentSnapshot.ready.map((pid: string) => (
-                  <span
-                    key={pid}
-                    className={`px-2.5 py-1 rounded-md text-xs font-mono font-bold text-white ${pColors[pid]}`}
-                  >
-                    {pid}
-                  </span>
-                ))
-              ) : (
-                <span className="text-xs text-slate-500 italic py-2">Ready queue empty</span>
-              )}
-            </div>
-          </div>
+            </section>
+          )}
         </div>
-
-        {/* Process Metrics Summary Table */}
-        {simResult && (
-          <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-4 overflow-x-auto">
-            <h4 className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-3 font-mono">
-              Process Scheduling Metrics
-            </h4>
-            <table className="w-full text-left text-xs font-mono">
-              <thead className="bg-slate-950 text-slate-400 border-b border-slate-800">
-                <tr>
-                  <th className="p-2">PID</th>
-                  <th className="p-2">Arrival</th>
-                  <th className="p-2">Burst</th>
-                  <th className="p-2">Completion</th>
-                  <th className="p-2">Turnaround (TAT)</th>
-                  <th className="p-2">Waiting (WT)</th>
-                  <th className="p-2">Response (RT)</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/60">
-                {simResult.processes.map((p: any) => (
-                  <tr key={p.pid} className="hover:bg-slate-800/40">
-                    <td className="p-2 font-bold text-white">{p.pid}</td>
-                    <td className="p-2 text-slate-300">{p.arrival}</td>
-                    <td className="p-2 text-slate-300">{p.burst}</td>
-                    <td className="p-2 text-blue-400 font-semibold">{p.completion}</td>
-                    <td className="p-2 text-amber-300 font-semibold">{p.turnaround}</td>
-                    <td className="p-2 text-emerald-300 font-semibold">{p.waiting}</td>
-                    <td className="p-2 text-purple-300 font-semibold">{p.response}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-    </VisualizerLayout>
+      </main>
+    </div>
   );
 };

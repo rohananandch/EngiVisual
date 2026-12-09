@@ -1,397 +1,419 @@
-import React, { useMemo, useState } from 'react';
-import { VisualizerLayout } from '@/components/VisualizerLayout';
+import React, { useState } from 'react';
 
-type ProductionMap = Record<string, string[][]>;
-
-type TableEntry = {
-  production: string;
-  action: string;
-};
-
-function normalizeSymbol(symbol: string): string {
-  return symbol.trim();
+// LL(1) parser generator
+interface Grammar {
+  rules: { nonTerminal: string; production: string[] }[];
+  startSymbol: string;
 }
 
-function parseGrammar(text: string): ProductionMap {
-  const productions: ProductionMap = {};
-  const lines = text.split(/\n+/).map(line => line.trim()).filter(Boolean);
+type FirstFollow = Record<string, Set<string>>;
+type ParseTable = Record<string, Record<string, string>>;
 
-  for (const line of lines) {
-    const arrowIndex = line.indexOf('->');
-    if (arrowIndex < 0) continue;
-    const lhs = normalizeSymbol(line.slice(0, arrowIndex).trim());
-    const rhsText = line.slice(arrowIndex + 2).trim();
-    const alternatives = rhsText.split('|').map(part => part.trim()).filter(Boolean);
-    productions[lhs] = alternatives.map(alt => {
-      const symbols = alt === 'e' || alt === 'ε' ? ['ε'] : alt.split(/\s+/).filter(Boolean);
-      return symbols;
-    });
-  }
-
-  return productions;
+function tokenizeProduction(prod: string): string[] {
+  if (prod === 'ε' || prod === 'eps' || prod === '') return ['ε'];
+  return prod.trim().split(/\s+/);
 }
 
-function getNonTerminals(grammar: ProductionMap): string[] {
-  return Object.keys(grammar);
-}
+function computeFirst(grammar: Grammar, terminals: Set<string>): FirstFollow {
+  const first: FirstFollow = {};
+  const nts = new Set(grammar.rules.map((r) => r.nonTerminal));
 
-function getTerminals(grammar: ProductionMap): string[] {
-  const set = new Set<string>();
-  for (const alternatives of Object.values(grammar)) {
-    for (const sequence of alternatives) {
-      for (const symbol of sequence) {
-        if (symbol !== 'ε' && !/^[A-Z']+$/.test(symbol)) set.add(symbol);
-      }
-    }
-  }
-  return [...set];
-}
-
-function firstOfSequence(grammar: ProductionMap, sequence: string[], firstCache: Map<string, Set<string>>, visited: Set<string>): Set<string> {
-  const result = new Set<string>();
-  if (sequence.length === 0) {
-    result.add('ε');
-    return result;
-  }
-
-  for (const symbol of sequence) {
-    const firstSet = new Set<string>();
-    if (/^[A-Z']+$/.test(symbol)) {
-      if (!firstCache.has(symbol)) {
-        const production = grammar[symbol] ?? [];
-        const generated = new Set<string>();
-        for (const alt of production) {
-          if (alt.length === 1 && alt[0] === 'ε') {
-            generated.add('ε');
-          } else {
-            const inner = firstOfSequence(grammar, alt, firstCache, visited);
-            for (const item of inner) generated.add(item);
-          }
-        }
-        firstCache.set(symbol, generated);
-      }
-      for (const item of firstCache.get(symbol) ?? []) {
-        if (item !== 'ε') firstSet.add(item);
-      }
-      if (!(firstCache.get(symbol) ?? new Set()).has('ε')) {
-        for (const item of firstSet) result.add(item);
-        break;
-      }
-      for (const item of firstSet) result.add(item);
-    } else {
-      result.add(symbol);
-      break;
-    }
-
-    if (symbol !== 'ε') {
-      const current = firstCache.get(symbol) ?? new Set();
-      if (!current.has('ε')) break;
-    }
-  }
-
-  if (sequence.every(symbol => /^(?:[A-Z']+|ε)$/.test(symbol)) && sequence.length > 0) {
-    const first = firstCache.get(sequence[0]) ?? new Set();
-    if (first.has('ε') && sequence.length > 1) {
-      const tail = sequence.slice(1);
-      const tailFirst = firstOfSequence(grammar, tail, firstCache, visited);
-      for (const item of tailFirst) result.add(item);
-    }
-  }
-
-  return result;
-}
-
-function computeFirst(grammar: ProductionMap): Record<string, Set<string>> {
-  const cache = new Map<string, Set<string>>();
-  for (const nonTerminal of getNonTerminals(grammar)) {
-    const set = new Set<string>();
-    for (const alternative of grammar[nonTerminal]) {
-      const first = firstOfSequence(grammar, alternative, cache, new Set());
-      for (const item of first) set.add(item);
-    }
-    cache.set(nonTerminal, set);
-  }
-  return Object.fromEntries(Array.from(cache.entries()).map(([key, value]) => [key, new Set(value)]));
-}
-
-function computeFollow(grammar: ProductionMap): Record<string, Set<string>> {
-  const nonTerminals = getNonTerminals(grammar);
-  const follow: Record<string, Set<string>> = Object.fromEntries(nonTerminals.map(nt => [nt, new Set<string>()]));
-  const firstSets = computeFirst(grammar);
-  const start = nonTerminals[0];
-  follow[start].add('$');
+  // Init
+  nts.forEach((nt) => { first[nt] = new Set(); });
+  terminals.forEach((t) => { first[t] = new Set([t]); });
+  first['ε'] = new Set(['ε']);
 
   let changed = true;
   while (changed) {
     changed = false;
-    for (const [lhs, alternatives] of Object.entries(grammar)) {
-      for (const sequence of alternatives) {
-        for (let i = 0; i < sequence.length; i++) {
-          const symbol = sequence[i];
-          if (!/^[A-Z']+$/.test(symbol)) continue;
-          const remaining = sequence.slice(i + 1);
-          const firstTail = new Set<string>();
-          if (remaining.length === 0) {
-            firstTail.add('$');
-          } else {
-            const firstValue = firstSets[symbol] ?? new Set();
-            for (const item of firstValue) firstTail.add(item);
+    for (const rule of grammar.rules) {
+      const { nonTerminal: nt, production } = rule;
+      for (const prod of production) {
+        const tokens = tokenizeProduction(prod);
+        let allNullable = true;
+        for (const token of tokens) {
+          const tokenFirst = first[token] ?? new Set([token]);
+          for (const sym of tokenFirst) {
+            if (sym !== 'ε' && !first[nt].has(sym)) { first[nt].add(sym); changed = true; }
           }
+          if (!tokenFirst.has('ε')) { allNullable = false; break; }
+        }
+        if (allNullable && !first[nt].has('ε')) { first[nt].add('ε'); changed = true; }
+      }
+    }
+  }
+  return first;
+}
 
-          let addFromTail = true;
-          if (remaining.length > 0) {
-            const nextFirst = firstOfSequence(grammar, remaining, new Map(), new Set());
-            for (const item of nextFirst) {
-              if (item !== 'ε') firstTail.add(item);
+function computeFollow(grammar: Grammar, first: FirstFollow): FirstFollow {
+  const nts = new Set(grammar.rules.map((r) => r.nonTerminal));
+  const follow: FirstFollow = {};
+  nts.forEach((nt) => { follow[nt] = new Set(); });
+  follow[grammar.startSymbol].add('$');
+
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const rule of grammar.rules) {
+      const { nonTerminal: lhs, production } = rule;
+      for (const prod of production) {
+        const tokens = tokenizeProduction(prod);
+        if (tokens[0] === 'ε') continue;
+        for (let i = 0; i < tokens.length; i++) {
+          const B = tokens[i];
+          if (!nts.has(B)) continue;
+          // Add First(β) \ {ε} to Follow(B)
+          let nullable = true;
+          for (let j = i + 1; j < tokens.length; j++) {
+            const betaFirst = first[tokens[j]] ?? new Set([tokens[j]]);
+            for (const sym of betaFirst) {
+              if (sym !== 'ε' && !follow[B].has(sym)) { follow[B].add(sym); changed = true; }
             }
-            if (nextFirst.has('ε')) {
-              addFromTail = true;
-            } else {
-              addFromTail = false;
-            }
+            if (!betaFirst.has('ε')) { nullable = false; break; }
           }
-
-          if (addFromTail && remaining.length > 0) {
-            const nextFirst = firstOfSequence(grammar, remaining, new Map(), new Set());
-            for (const item of nextFirst) if (item !== 'ε') firstTail.add(item);
-          }
-
-          const active = remaining.length > 0 ? firstOfSequence(grammar, remaining, new Map(), new Set()) : new Set<string>(['$']);
-          for (const item of active) {
-            if (item !== 'ε') {
-              const before = follow[symbol].size;
-              follow[symbol].add(item);
-              if (follow[symbol].size !== before) changed = true;
-            }
-          }
-
-          if (remaining.length === 0 || active.has('ε')) {
-            for (const item of follow[lhs]) {
-              const before = follow[symbol].size;
-              follow[symbol].add(item);
-              if (follow[symbol].size !== before) changed = true;
+          // If β is nullable or B is at end, add Follow(lhs)
+          if (nullable) {
+            for (const sym of follow[lhs]) {
+              if (!follow[B].has(sym)) { follow[B].add(sym); changed = true; }
             }
           }
         }
       }
     }
   }
-
   return follow;
 }
 
-function buildParseTable(grammar: ProductionMap): Record<string, Record<string, TableEntry | undefined>> {
-  const followSets = computeFollow(grammar);
-  const table: Record<string, Record<string, TableEntry | undefined>> = {};
+function buildParseTable(grammar: Grammar, first: FirstFollow, follow: FirstFollow): { table: ParseTable; conflicts: string[] } {
+  const nts = new Set(grammar.rules.map((r) => r.nonTerminal));
+  const table: ParseTable = {};
+  const conflicts: string[] = [];
 
-  for (const [lhs, alternatives] of Object.entries(grammar)) {
-    table[lhs] = {};
-    for (const sequence of alternatives) {
-      const first = firstOfSequence(grammar, sequence, new Map(), new Set());
-      for (const symbol of first) {
-        if (symbol === 'ε') {
-          for (const followSymbol of followSets[lhs] ?? []) {
-            table[lhs][followSymbol] = { production: `${lhs} -> ${sequence.join(' ') || 'ε'}`, action: 'Use production' };
+  nts.forEach((nt) => { table[nt] = {}; });
+
+  for (const rule of grammar.rules) {
+    const { nonTerminal: nt, production } = rule;
+    for (const prod of production) {
+      const tokens = tokenizeProduction(prod);
+      const prodStr = tokens.join(' ');
+      const firstSet = new Set<string>();
+      let allNullable = true;
+      for (const token of tokens) {
+        const tf = first[token] ?? new Set([token]);
+        for (const sym of tf) { if (sym !== 'ε') firstSet.add(sym); }
+        if (!tf.has('ε')) { allNullable = false; break; }
+      }
+      if (allNullable) firstSet.add('ε');
+
+      for (const sym of firstSet) {
+        if (sym === 'ε') {
+          for (const f of follow[nt]) {
+            if (table[nt][f] && table[nt][f] !== prodStr) {
+              conflicts.push(`Conflict at [${nt}, ${f}]`);
+            }
+            table[nt][f] = prodStr;
           }
         } else {
-          table[lhs][symbol] = { production: `${lhs} -> ${sequence.join(' ') || 'ε'}`, action: 'Use production' };
+          if (table[nt][sym] && table[nt][sym] !== prodStr) {
+            conflicts.push(`Conflict at [${nt}, ${sym}]`);
+          }
+          table[nt][sym] = prodStr;
         }
       }
     }
   }
 
-  return table;
+  return { table, conflicts };
 }
 
-function parseLL1(input: string, grammar: ProductionMap): { accepted: boolean; steps: string[] } {
-  const table = buildParseTable(grammar);
-  const stack = ['$', Object.keys(grammar)[0]];
-  const tokens = input.length === 0 ? ['$'] : [...input.split(''), '$'];
-  const steps: string[] = [];
-  let pointer = 0;
+function parseString(inputStr: string, startSymbol: string, table: ParseTable): { accepted: boolean; trace: { stack: string; input: string; action: string }[] } {
+  const tokens = inputStr.trim().split(/\s+/).filter(Boolean);
+  tokens.push('$');
+  let pos = 0;
+  const stack: string[] = ['$', startSymbol];
+  const trace: { stack: string; input: string; action: string }[] = [];
 
   while (stack.length > 0) {
     const top = stack[stack.length - 1];
-    const current = tokens[pointer];
-    steps.push(`Stack: ${stack.join(' ')} | Input: ${tokens.slice(pointer).join(' ')} | Top: ${top}`);
+    const inp = tokens[pos] ?? '$';
+    const stackStr = [...stack].reverse().join(' ');
+    const inputStr2 = tokens.slice(pos).join(' ');
 
-    if (top === '$') {
-      if (current === '$') {
-        steps.push('Accepted. End-of-input reached.');
-        return { accepted: true, steps };
-      }
-      break;
+    if (top === '$' && inp === '$') {
+      trace.push({ stack: stackStr, input: inputStr2, action: 'ACCEPT ✓' });
+      return { accepted: true, trace };
     }
-
-    if (top === current) {
+    if (top === inp) {
+      trace.push({ stack: stackStr, input: inputStr2, action: `Match '${inp}' — pop & advance` });
       stack.pop();
-      pointer += 1;
-      continue;
-    }
-
-    if (top in table && current in (table[top] ?? {})) {
-      const production = table[top][current];
+      pos++;
+    } else if (table[top] && table[top][inp]) {
+      const prod = table[top][inp];
+      trace.push({ stack: stackStr, input: inputStr2, action: `${top} → ${prod}` });
       stack.pop();
-      if (production && production.production.includes('ε')) {
-        steps.push(`Applied ε-production: ${production.production}`);
-      } else if (production) {
-        const rhsSymbols = production.production.split(' -> ')[1]?.split(' ') ?? [];
-        const reversed = [...rhsSymbols].reverse();
-        for (const item of reversed) {
-          if (item !== 'ε') stack.push(item);
-        }
-        steps.push(`Applied production: ${production.production}`);
+      if (prod !== 'ε') {
+        const tokens2 = prod.split(' ').reverse();
+        tokens2.forEach((t) => stack.push(t));
       }
     } else {
-      steps.push(`Rejected: no valid production for ${top} on symbol ${current}.`);
-      return { accepted: false, steps };
+      trace.push({ stack: stackStr, input: inputStr2, action: `ERROR — no rule for [${top}, ${inp}]` });
+      return { accepted: false, trace };
+    }
+    if (trace.length > 50) break;
+  }
+  return { accepted: false, trace };
+}
+
+const DEFAULT_GRAMMAR_TEXT = `E → T E'
+E' → + T E' | ε
+T → F T'
+T' → * F T' | ε
+F → ( E ) | id`;
+
+function parseGrammarText(text: string): Grammar | null {
+  try {
+    const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+    const rules: { nonTerminal: string; production: string[] }[] = [];
+
+    for (const line of lines) {
+      const parts = line.split(/→|->/).map((p) => p.trim());
+      if (parts.length !== 2) return null;
+      const nt = parts[0].trim();
+      const prods = parts[1].split('|').map((p) => p.trim());
+      rules.push({ nonTerminal: nt, production: prods });
+    }
+    return { rules, startSymbol: rules[0]?.nonTerminal ?? 'S' };
+  } catch {
+    return null;
+  }
+}
+
+function getTerminals(grammar: Grammar): Set<string> {
+  const nts = new Set(grammar.rules.map((r) => r.nonTerminal));
+  const terminals = new Set<string>();
+  for (const rule of grammar.rules) {
+    for (const prod of rule.production) {
+      const tokens = tokenizeProduction(prod);
+      for (const t of tokens) {
+        if (t !== 'ε' && !nts.has(t)) terminals.add(t);
+      }
     }
   }
-
-  return { accepted: false, steps };
+  return terminals;
 }
 
 export const LL1ParserPage: React.FC = () => {
-  const [grammarText, setGrammarText] = useState<string>(
-    "E -> T E'\nE' -> + T E' | e\nT -> F T'\nT' -> * F T' | e\nF -> ( E ) | id"
-  );
-  const [sourceString, setSourceString] = useState<string>('id + id * id');
-  const [currentStep, setCurrentStep] = useState<number>(0);
-  const [isPlaying, setIsPlaying] = useState<boolean>(false);
-  const [speed, setSpeed] = useState<number>(1);
+  const [grammarText, setGrammarText] = useState(DEFAULT_GRAMMAR_TEXT);
+  const [inputString, setInputString] = useState('id + id * id');
+  const [result, setResult] = useState<{
+    grammar: Grammar; first: FirstFollow; follow: FirstFollow;
+    table: ParseTable; terminals: Set<string>; nts: string[];
+    conflicts: string[]; parseResult: ReturnType<typeof parseString> | null;
+  } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<'first' | 'follow' | 'table' | 'parse'>('first');
 
-  const grammar = useMemo(() => parseGrammar(grammarText), [grammarText]);
-  const firstSets = useMemo(() => computeFirst(grammar), [grammar]);
-  const followSets = useMemo(() => computeFollow(grammar), [grammar]);
-  const parseTable = useMemo(() => buildParseTable(grammar), [grammar]);
-  const parseResult = useMemo(() => parseLL1(sourceString.replace(/\s+/g, ''), grammar), [sourceString, grammar]);
+  const analyse = () => {
+    const g = parseGrammarText(grammarText);
+    if (!g) { setError('Invalid grammar format. Use: NT → prod1 | prod2'); setResult(null); return; }
+    const terminals = getTerminals(g);
+    const first = computeFirst(g, terminals);
+    const follow = computeFollow(g, first);
+    const { table, conflicts } = buildParseTable(g, first, follow);
+    const nts = g.rules.map((r) => r.nonTerminal).filter((v, i, a) => a.indexOf(v) === i);
+    setError(null);
+    setResult({ grammar: g, first, follow, table, terminals, nts, conflicts, parseResult: null });
+  };
 
-  const totalSteps = Math.max(0, parseResult.steps.length - 1);
+  const parseInput = () => {
+    if (!result) return;
+    const pr = parseString(inputString, result.grammar.startSymbol, result.table);
+    setResult((prev) => prev ? { ...prev, parseResult: pr } : null);
+    setActiveTab('parse');
+  };
 
-  React.useEffect(() => {
-    let timer: number | undefined;
-    if (isPlaying) {
-      timer = window.setInterval(() => {
-        setCurrentStep(prev => {
-          if (prev >= totalSteps) {
-            setIsPlaying(false);
-            return prev;
-          }
-          return prev + 1;
-        });
-      }, 1000 / speed);
-    }
-    return () => window.clearInterval(timer);
-  }, [isPlaying, speed, totalSteps]);
-
-  const tableRows = Object.keys(grammar);
+  const allTerminals = result ? [...result.terminals].sort() : [];
+  const tableTerminals = [...allTerminals, '$'];
 
   return (
-    <VisualizerLayout
-      title="LL(1) Predictive Parsing Table"
-      subject="Compiler Design"
-      description="Parse an input string using FIRST and FOLLOW sets, inspect the LL(1) table, and follow the predictive stack-based derivation step by step."
-      timeComplexity="O(n)"
-      spaceComplexity="O(n)"
-      isPlaying={isPlaying}
-      onPlayToggle={() => setIsPlaying(!isPlaying)}
-      onReset={() => {
-        setIsPlaying(false);
-        setCurrentStep(0);
-      }}
-      onStepPrev={() => {
-        setIsPlaying(false);
-        setCurrentStep(prev => Math.max(0, prev - 1));
-      }}
-      onStepNext={() => {
-        setIsPlaying(false);
-        setCurrentStep(prev => Math.min(totalSteps, prev + 1));
-      }}
-      onRunToEnd={() => {
-        setIsPlaying(false);
-        setCurrentStep(totalSteps);
-      }}
-      currentStep={currentStep}
-      totalSteps={totalSteps}
-      speed={speed}
-      onSpeedChange={setSpeed}
-      statusText={parseResult.steps[Math.min(currentStep, totalSteps)] ?? 'Ready'}
-      explanationText="The LL(1) predictive parser uses FIRST(A) to select productions and FOLLOW(A) to resolve epsilon cases. If the table contains multiple entries for the same nonterminal-terminal pair, the grammar is not LL(1)."
-      events={parseResult.steps.slice(0, currentStep + 1)}
-      leftPanelContent={
-        <div className="space-y-4">
-          <div>
-            <label className="text-xs font-semibold text-slate-300 block mb-1">Grammar</label>
-            <textarea
-              value={grammarText}
-              rows={8}
-              onChange={event => setGrammarText(event.target.value)}
-              className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs font-mono text-slate-100 resize-none"
-            />
-          </div>
-          <div>
-            <label className="text-xs font-semibold text-slate-300 block mb-1">Input String</label>
-            <input
-              value={sourceString}
-              onChange={event => setSourceString(event.target.value)}
-              className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-slate-100 focus:outline-none"
-            />
-          </div>
-        </div>
-      }
-    >
-      <div className="w-full space-y-6">
-        <div className="rounded-xl bg-slate-900/90 border border-slate-800 p-4 overflow-x-auto">
-          <div className="text-xs font-semibold uppercase text-slate-400 mb-2">FIRST / FOLLOW</div>
-          <table className="w-full text-left text-xs font-mono">
-            <thead className="text-slate-400">
-              <tr>
-                <th className="p-2">Nonterminal</th>
-                <th className="p-2">FIRST</th>
-                <th className="p-2">FOLLOW</th>
-              </tr>
-            </thead>
-            <tbody>
-              {tableRows.map(nonTerminal => (
-                <tr key={nonTerminal} className="border-t border-slate-800">
-                  <td className="p-2 text-white">{nonTerminal}</td>
-                  <td className="p-2 text-emerald-300">{[...firstSets[nonTerminal] ?? []].join(', ') || '∅'}</td>
-                  <td className="p-2 text-amber-300">{[...followSets[nonTerminal] ?? []].join(', ') || '∅'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+    <div className="min-h-screen bg-[#0e1116] text-[#e6e9ee] font-sans">
+      <div className="bg-[#161b22] border-b border-[#262d38] px-6 py-3 flex items-center gap-4">
+        <span className="text-lg font-bold text-white">EngiVisual</span>
+        <span className="text-[#94a3b8] text-sm">/ Compiler Design / LL(1) Parser</span>
+      </div>
+
+      <main className="max-w-[1400px] mx-auto p-4 sm:p-6 space-y-5">
+        <div className="border-b border-[#262d38] pb-4">
+          <h1 className="text-2xl font-extrabold text-white">LL(1) Parser — Predictive Table Generator</h1>
+          <p className="text-sm text-[#94a3b8] mt-1">Enter a context-free grammar to compute FIRST & FOLLOW sets, build the LL(1) parse table, and simulate top-down parsing.</p>
         </div>
 
-        <div className="rounded-xl bg-slate-900/90 border border-slate-800 p-4 overflow-x-auto">
-          <div className="text-xs font-semibold uppercase text-slate-400 mb-2">Predictive Parse Table</div>
-          <table className="w-full text-left text-xs font-mono">
-            <thead>
-              <tr className="text-slate-400">
-                <th className="p-2">Nonterminal</th>
-                {getTerminals(grammar).map(terminal => (
-                  <th key={terminal} className="p-2">{terminal}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {tableRows.map(nonTerminal => (
-                <tr key={`${nonTerminal}-row`} className="border-t border-slate-800">
-                  <td className="p-2 text-white">{nonTerminal}</td>
-                  {getTerminals(grammar).map(terminal => {
-                    const entry = parseTable[nonTerminal]?.[terminal];
-                    return (
-                      <td key={`${nonTerminal}-${terminal}`} className="p-2 text-sky-300">
-                        {entry ? entry.production : '—'}
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="grid grid-cols-1 xl:grid-cols-4 gap-5">
+          {/* Input */}
+          <div className="space-y-4">
+            <div className="bg-[#161b22] border border-[#262d38] rounded-xl p-4 space-y-3">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-[#94a3b8]">Grammar</h2>
+              <textarea value={grammarText} onChange={(e) => setGrammarText(e.target.value)} rows={8}
+                className="w-full bg-[#0b0f17] border border-[#262d38] rounded px-3 py-2 text-sm text-white font-mono focus:outline-none focus:border-blue-500 resize-none"
+                placeholder="E → T E'&#10;E' → + T E' | ε" />
+              <p className="text-xs text-[#94a3b8]">Use → or -&gt;. Separate alternatives with |. Use ε for empty.</p>
+              {error && <div className="p-2 bg-rose-950/40 border border-rose-700/40 rounded text-xs text-rose-300">{error}</div>}
+              <button onClick={analyse} className="w-full py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg text-sm">⚡ Analyse Grammar</button>
+            </div>
+
+            <div className="bg-[#161b22] border border-[#262d38] rounded-xl p-4 space-y-3">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-[#94a3b8]">Parse String</h2>
+              <input type="text" value={inputString} onChange={(e) => setInputString(e.target.value)}
+                className="w-full bg-[#0b0f17] border border-[#262d38] rounded px-3 py-1.5 text-sm text-white font-mono focus:outline-none focus:border-blue-500"
+                placeholder="id + id * id" />
+              <p className="text-xs text-[#94a3b8]">Separate tokens with spaces. $ is added automatically.</p>
+              <button onClick={parseInput} disabled={!result}
+                className="w-full py-2 bg-purple-600 hover:bg-purple-700 disabled:opacity-40 text-white font-bold rounded-lg text-sm">▶ Parse String</button>
+            </div>
+
+            {result?.conflicts && result.conflicts.length > 0 && (
+              <div className="bg-rose-950/30 border border-rose-500/60 rounded-xl p-4 space-y-2">
+                <h2 className="text-xs font-bold uppercase tracking-wider text-rose-400">⚠ Conflicts ({result.conflicts.length})</h2>
+                <div className="space-y-1 text-xs font-mono text-rose-300">
+                  {result.conflicts.map((c, i) => <div key={i}>{c}</div>)}
+                </div>
+                <p className="text-xs text-rose-400">Grammar is NOT LL(1).</p>
+              </div>
+            )}
+
+            {result && result.conflicts.length === 0 && (
+              <div className="bg-emerald-950/30 border border-emerald-500/60 rounded-xl p-4">
+                <p className="text-xs font-bold text-emerald-300">✓ Grammar is LL(1) — no conflicts detected.</p>
+              </div>
+            )}
+          </div>
+
+          {/* Output Tabs */}
+          <div className="xl:col-span-3 space-y-4">
+            {result ? (
+              <>
+                <nav className="flex gap-1 border-b border-[#262d38]">
+                  {(['first', 'follow', 'table', 'parse'] as const).map((tab) => (
+                    <button key={tab} onClick={() => setActiveTab(tab)}
+                      className={`px-4 py-2 text-xs font-bold rounded-t capitalize ${activeTab === tab ? 'bg-[#161b22] text-blue-400 border-b-2 border-blue-400' : 'text-[#94a3b8] hover:text-white'}`}>
+                      {tab === 'first' ? 'FIRST Sets' : tab === 'follow' ? 'FOLLOW Sets' : tab === 'table' ? 'Parse Table' : 'Parse Trace'}
+                    </button>
+                  ))}
+                </nav>
+
+                {activeTab === 'first' && (
+                  <div className="bg-[#161b22] border border-[#262d38] rounded-xl p-5 space-y-3">
+                    <h2 className="text-sm font-bold text-white">FIRST Sets</h2>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs font-mono">
+                        <thead><tr className="border-b border-[#262d38]"><th className="text-left pb-2 text-[#94a3b8]">Non-Terminal</th><th className="text-left pb-2 text-[#94a3b8]">FIRST( · )</th></tr></thead>
+                        <tbody>
+                          {result.nts.map((nt) => (
+                            <tr key={nt} className="border-b border-[#262d38]/50">
+                              <td className="py-2 font-bold text-blue-300">{nt}</td>
+                              <td className="py-2 text-white">{`{ ${[...result.first[nt]].join(', ')} }`}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {activeTab === 'follow' && (
+                  <div className="bg-[#161b22] border border-[#262d38] rounded-xl p-5 space-y-3">
+                    <h2 className="text-sm font-bold text-white">FOLLOW Sets</h2>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs font-mono">
+                        <thead><tr className="border-b border-[#262d38]"><th className="text-left pb-2 text-[#94a3b8]">Non-Terminal</th><th className="text-left pb-2 text-[#94a3b8]">FOLLOW( · )</th></tr></thead>
+                        <tbody>
+                          {result.nts.map((nt) => (
+                            <tr key={nt} className="border-b border-[#262d38]/50">
+                              <td className="py-2 font-bold text-purple-300">{nt}</td>
+                              <td className="py-2 text-white">{`{ ${[...result.follow[nt]].join(', ')} }`}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {activeTab === 'table' && (
+                  <div className="bg-[#161b22] border border-[#262d38] rounded-xl p-5 space-y-3">
+                    <h2 className="text-sm font-bold text-white">LL(1) Predictive Parse Table M[A, a]</h2>
+                    <div className="overflow-x-auto max-h-[500px]">
+                      <table className="text-xs font-mono border-collapse">
+                        <thead>
+                          <tr className="border-b border-[#262d38]">
+                            <th className="text-left pb-2 pr-4 text-[#94a3b8]">NT \ Terminal</th>
+                            {tableTerminals.map((t) => <th key={t} className="text-center pb-2 px-3 text-amber-300">{t}</th>)}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {result.nts.map((nt) => (
+                            <tr key={nt} className="border-b border-[#262d38]/40">
+                              <td className="py-2 pr-4 font-bold text-blue-300">{nt}</td>
+                              {tableTerminals.map((t) => {
+                                const cell = result.table[nt]?.[t];
+                                return (
+                                  <td key={t} className={`py-2 px-3 text-center ${cell ? 'text-white' : 'text-[#2d3748]'}`}>
+                                    {cell ? `${nt} → ${cell}` : '—'}
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {activeTab === 'parse' && (
+                  <div className="bg-[#161b22] border border-[#262d38] rounded-xl p-5 space-y-4">
+                    <div className="flex items-center justify-between">
+                      <h2 className="text-sm font-bold text-white">Parse Trace for "{inputString}"</h2>
+                      {result.parseResult && (
+                        <span className={`px-3 py-1 rounded-full text-xs font-bold ${result.parseResult.accepted ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'}`}>
+                          {result.parseResult.accepted ? '✓ ACCEPTED' : '✕ REJECTED'}
+                        </span>
+                      )}
+                    </div>
+                    {result.parseResult ? (
+                      <div className="overflow-x-auto max-h-96">
+                        <table className="w-full text-xs font-mono">
+                          <thead><tr className="border-b border-[#262d38]">
+                            <th className="text-left pb-2 text-[#94a3b8]">Stack</th>
+                            <th className="text-left pb-2 text-[#94a3b8]">Input</th>
+                            <th className="text-left pb-2 text-[#94a3b8]">Action</th>
+                          </tr></thead>
+                          <tbody>
+                            {result.parseResult.trace.map((row, i) => (
+                              <tr key={i} className={`border-b border-[#262d38]/40 ${row.action.includes('ACCEPT') ? 'bg-emerald-950/20' : row.action.includes('ERROR') ? 'bg-rose-950/20' : ''}`}>
+                                <td className="py-1.5 pr-4 text-blue-300">{row.stack}</td>
+                                <td className="py-1.5 pr-4 text-amber-300">{row.input}</td>
+                                <td className={`py-1.5 ${row.action.includes('ACCEPT') ? 'text-emerald-300 font-bold' : row.action.includes('ERROR') ? 'text-rose-300 font-bold' : 'text-[#94a3b8]'}`}>{row.action}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : (
+                      <p className="text-xs text-[#94a3b8] text-center py-8">Enter an input string and click "Parse String" to simulate.</p>
+                    )}
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="bg-[#161b22] border border-[#262d38] rounded-xl p-16 flex flex-col items-center gap-4 text-center text-[#94a3b8]">
+                <div className="text-5xl">⚙️</div>
+                <p className="text-sm">Enter a grammar and click <strong className="text-white">Analyse Grammar</strong> to generate FIRST/FOLLOW sets and the parse table.</p>
+              </div>
+            )}
+          </div>
         </div>
-      </div>
-    </VisualizerLayout>
+      </main>
+    </div>
   );
 };

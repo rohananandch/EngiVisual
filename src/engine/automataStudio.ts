@@ -153,6 +153,10 @@ export interface ThompsonStep {
   description: string;
   statesCreated: number[];
   transitionsAdded: NFATransition[];
+  fragmentStart: number;
+  fragmentAccept: number;
+  fragmentStates: number[];
+  fragmentTransitions: NFATransition[];
 }
 
 export class NFAFragment {
@@ -186,6 +190,7 @@ export function buildThompsonNFA(postfix: string): NFAResult {
   };
 
   const stack: NFAFragment[] = [];
+  const exprStack: string[] = []; // tracks string form of each fragment on stack
   const steps: ThompsonStep[] = [];
   const alphabet = new Set<string>();
   let stepIdx = 1;
@@ -200,40 +205,56 @@ export function buildThompsonNFA(postfix: string): NFAResult {
       const frag = new NFAFragment(s0, s1);
       const trans: NFATransition = { from: s0.id, to: s1.id, symbol: token, route: 'straight' };
       frag.transitions.push(trans);
+      const exprStr = token === EPSILON ? 'ε' : token;
 
       steps.push({
         step: stepIdx++,
         operator: `Literal '${token}'`,
-        subexpression: token,
+        subexpression: exprStr,
         description: `Created base transition (${s0.name} --[${token}]--> ${s1.name})`,
         statesCreated: [s0.id, s1.id],
-        transitionsAdded: [trans]
+        transitionsAdded: [trans],
+        fragmentStart: frag.start.id,
+        fragmentAccept: frag.accept.id,
+        fragmentStates: Array.from(frag.states).sort((a, b) => a - b),
+        fragmentTransitions: [...frag.transitions]
       });
       stack.push(frag);
+      exprStack.push(exprStr);
     } else if (token === CONCAT_OP) {
       if (stack.length < 2) throw new Error("Invalid regex: not enough operands for concatenation.");
       const frag2 = stack.pop()!;
       const frag1 = stack.pop()!;
+      const expr2 = exprStack.pop() ?? 'B';
+      const expr1 = exprStack.pop() ?? 'A';
 
       // Connect accept of frag1 to start of frag2 via ε
       const connectTrans: NFATransition = { from: frag1.accept.id, to: frag2.start.id, symbol: EPSILON, route: 'straight' };
       const merged = new NFAFragment(frag1.start, frag2.accept);
       merged.states = new Set([...frag1.states, ...frag2.states]);
       merged.transitions = [...frag1.transitions, connectTrans, ...frag2.transitions];
+      const exprStr = `${expr1}${expr2}`;
 
       steps.push({
         step: stepIdx++,
         operator: "Concatenation (.)",
-        subexpression: "AB",
+        subexpression: exprStr,
         description: `Linked accept state s${frag1.accept.id} of first fragment to start state s${frag2.start.id} of second fragment with ε-transition`,
         statesCreated: [],
-        transitionsAdded: [connectTrans]
+        transitionsAdded: [connectTrans],
+        fragmentStart: merged.start.id,
+        fragmentAccept: merged.accept.id,
+        fragmentStates: Array.from(merged.states).sort((a, b) => a - b),
+        fragmentTransitions: [...merged.transitions]
       });
       stack.push(merged);
+      exprStack.push(exprStr);
     } else if (token === UNION_OP) {
       if (stack.length < 2) throw new Error("Invalid regex: not enough operands for union.");
       const frag2 = stack.pop()!;
       const frag1 = stack.pop()!;
+      const expr2 = exprStack.pop() ?? 'B';
+      const expr1 = exprStack.pop() ?? 'A';
 
       const s0 = createNFAState();
       const s3 = createNFAState();
@@ -247,19 +268,26 @@ export function buildThompsonNFA(postfix: string): NFAResult {
 
       const added = [t1, t2, t3, t4];
       merged.transitions = [...frag1.transitions, ...frag2.transitions, ...added];
+      const exprStr = `(${expr1}|${expr2})`;
 
       steps.push({
         step: stepIdx++,
         operator: "Union / Alternation (|)",
-        subexpression: "A | B",
+        subexpression: exprStr,
         description: `Constructed parallel branches: branched new start s${s0.id} to s${frag1.start.id} and s${frag2.start.id}; joined both accept states into new accept s${s3.id}`,
         statesCreated: [s0.id, s3.id],
-        transitionsAdded: added
+        transitionsAdded: added,
+        fragmentStart: merged.start.id,
+        fragmentAccept: merged.accept.id,
+        fragmentStates: Array.from(merged.states).sort((a, b) => a - b),
+        fragmentTransitions: [...merged.transitions]
       });
       stack.push(merged);
+      exprStack.push(exprStr);
     } else if (token === STAR_OP) {
       if (stack.length < 1) throw new Error("Invalid regex: not enough operands for Kleene star.");
       const frag = stack.pop()!;
+      const innerExpr = exprStack.pop() ?? 'A';
 
       const s0 = createNFAState();
       const s3 = createNFAState();
@@ -273,20 +301,27 @@ export function buildThompsonNFA(postfix: string): NFAResult {
 
       const added = [forward, bypass, loopback, finish];
       merged.transitions = [...frag.transitions, ...added];
+      const exprStr = `(${innerExpr})*`;
 
       steps.push({
         step: stepIdx++,
         operator: "Kleene Star (*)",
-        subexpression: "A*",
+        subexpression: exprStr,
         description: `Created new start s${s0.id} and accept s${s3.id}. Added ε-bypass (zero matches) and ε-loopback (one or more matches).`,
         statesCreated: [s0.id, s3.id],
-        transitionsAdded: added
+        transitionsAdded: added,
+        fragmentStart: merged.start.id,
+        fragmentAccept: merged.accept.id,
+        fragmentStates: Array.from(merged.states).sort((a, b) => a - b),
+        fragmentTransitions: [...merged.transitions]
       });
       stack.push(merged);
+      exprStack.push(exprStr);
     } else if (token === PLUS_OP) {
       // A+ = A.A*
       if (stack.length < 1) throw new Error("Invalid regex: missing operand for +");
       const frag = stack.pop()!;
+      const innerExpr = exprStack.pop() ?? 'A';
       const s0 = createNFAState();
       const s3 = createNFAState();
       const merged = new NFAFragment(s0, s3);
@@ -298,20 +333,27 @@ export function buildThompsonNFA(postfix: string): NFAResult {
 
       const added = [forward, loopback, finish];
       merged.transitions = [...frag.transitions, ...added];
+      const exprStr = `(${innerExpr})+`;
 
       steps.push({
         step: stepIdx++,
         operator: "Positive Closure (+)",
-        subexpression: "A+",
+        subexpression: exprStr,
         description: `Constructed 1-or-more repetition with loopback but without initial bypass.`,
         statesCreated: [s0.id, s3.id],
-        transitionsAdded: added
+        transitionsAdded: added,
+        fragmentStart: merged.start.id,
+        fragmentAccept: merged.accept.id,
+        fragmentStates: Array.from(merged.states).sort((a, b) => a - b),
+        fragmentTransitions: [...merged.transitions]
       });
       stack.push(merged);
+      exprStack.push(exprStr);
     } else if (token === OPTIONAL_OP) {
       // A? = A | ε
       if (stack.length < 1) throw new Error("Invalid regex: missing operand for ?");
       const frag = stack.pop()!;
+      const innerExpr = exprStack.pop() ?? 'A';
       const s0 = createNFAState();
       const s3 = createNFAState();
       const merged = new NFAFragment(s0, s3);
@@ -323,16 +365,22 @@ export function buildThompsonNFA(postfix: string): NFAResult {
 
       const added = [forward, bypass, finish];
       merged.transitions = [...frag.transitions, ...added];
+      const exprStr = `(${innerExpr})?`;
 
       steps.push({
         step: stepIdx++,
         operator: "Optional (?)",
-        subexpression: "A?",
+        subexpression: exprStr,
         description: `Added ε-bypass around fragment to allow optional 0 or 1 occurrence.`,
         statesCreated: [s0.id, s3.id],
-        transitionsAdded: added
+        transitionsAdded: added,
+        fragmentStart: merged.start.id,
+        fragmentAccept: merged.accept.id,
+        fragmentStates: Array.from(merged.states).sort((a, b) => a - b),
+        fragmentTransitions: [...merged.transitions]
       });
       stack.push(merged);
+      exprStack.push(exprStr);
     }
   }
 
@@ -757,5 +805,181 @@ export function dfaToRegex(dfa: DFAResult): RegexFromDFAResult {
   return {
     regularExpression: finalRegex,
     steps
+  };
+}
+
+// ==========================================
+// STRING SIMULATION ON NFA, DFA & MIN DFA
+// ==========================================
+
+export interface NFASimStep {
+  step: number;
+  symbol: string;
+  activeStates: number[];
+}
+
+export interface DFASimStep {
+  step: number;
+  symbol: string;
+  stateId: number | null;
+  stateName: string;
+}
+
+export interface SimulationResult {
+  inputString: string;
+  accepted: boolean;
+  equivalentAcrossAll: boolean;
+  nfa: {
+    accepted: boolean;
+    finalStates: number[];
+    trace: NFASimStep[];
+  };
+  dfa: {
+    accepted: boolean;
+    finalState: number | null;
+    trace: DFASimStep[];
+  };
+  minDfa: {
+    accepted: boolean;
+    finalState: number | null;
+    trace: DFASimStep[];
+  };
+}
+
+export function simulateNFA(nfa: NFAResult, inputString: string) {
+  let currentStates = epsilonClosure([nfa.startState], nfa.transitions);
+  const trace: NFASimStep[] = [
+    {
+      step: 0,
+      symbol: 'ε-start',
+      activeStates: [...currentStates]
+    }
+  ];
+
+  for (let idx = 0; idx < inputString.length; idx++) {
+    const char = inputString[idx];
+    const targets = move(currentStates, char, nfa.transitions);
+    currentStates = epsilonClosure(targets, nfa.transitions);
+    trace.push({
+      step: idx + 1,
+      symbol: char,
+      activeStates: [...currentStates]
+    });
+    if (currentStates.length === 0) break;
+  }
+
+  const accepted = currentStates.some((s) => nfa.acceptStates.includes(s));
+  return {
+    accepted,
+    finalStates: currentStates,
+    trace
+  };
+}
+
+export function simulateDFA(dfa: DFAResult, inputString: string) {
+  let curr: number | null = dfa.startState;
+  const trace: DFASimStep[] = [
+    {
+      step: 0,
+      symbol: 'start',
+      stateId: curr,
+      stateName: `D${curr}`
+    }
+  ];
+
+  let rejectedEarly = false;
+  for (let idx = 0; idx < inputString.length; idx++) {
+    const char = inputString[idx];
+    if (curr === null) break;
+    const tr = dfa.transitions.find((t) => t.from === curr && t.symbol === char);
+    if (!tr) {
+      trace.push({
+        step: idx + 1,
+        symbol: char,
+        stateId: null,
+        stateName: 'TRAP / SINK (Rejected)'
+      });
+      rejectedEarly = true;
+      curr = null;
+      break;
+    }
+    curr = tr.to;
+    trace.push({
+      step: idx + 1,
+      symbol: char,
+      stateId: curr,
+      stateName: `D${curr}`
+    });
+  }
+
+  const accepted = !rejectedEarly && curr !== null && dfa.acceptStates.includes(curr);
+  return {
+    accepted,
+    finalState: curr,
+    trace
+  };
+}
+
+export function simulateMinDFA(minDfa: MinimizedDFAResult, inputString: string) {
+  let curr: number | null = minDfa.startState;
+  const trace: DFASimStep[] = [
+    {
+      step: 0,
+      symbol: 'start',
+      stateId: curr,
+      stateName: `M${curr}`
+    }
+  ];
+
+  let rejectedEarly = false;
+  for (let idx = 0; idx < inputString.length; idx++) {
+    const char = inputString[idx];
+    if (curr === null) break;
+    const tr = minDfa.transitions.find((t) => t.from === curr && t.symbol === char);
+    if (!tr) {
+      trace.push({
+        step: idx + 1,
+        symbol: char,
+        stateId: null,
+        stateName: 'TRAP / SINK (Rejected)'
+      });
+      rejectedEarly = true;
+      curr = null;
+      break;
+    }
+    curr = tr.to;
+    trace.push({
+      step: idx + 1,
+      symbol: char,
+      stateId: curr,
+      stateName: `M${curr}`
+    });
+  }
+
+  const accepted = !rejectedEarly && curr !== null && minDfa.acceptStates.includes(curr);
+  return {
+    accepted,
+    finalState: curr,
+    trace
+  };
+}
+
+export function testStringOnAll(
+  nfa: NFAResult,
+  dfa: DFAResult,
+  minDfa: MinimizedDFAResult,
+  inputString: string
+): SimulationResult {
+  const nfaRes = simulateNFA(nfa, inputString);
+  const dfaRes = simulateDFA(dfa, inputString);
+  const minRes = simulateMinDFA(minDfa, inputString);
+
+  return {
+    inputString,
+    accepted: minRes.accepted,
+    equivalentAcrossAll: nfaRes.accepted === dfaRes.accepted && dfaRes.accepted === minRes.accepted,
+    nfa: nfaRes,
+    dfa: dfaRes,
+    minDfa: minRes
   };
 }

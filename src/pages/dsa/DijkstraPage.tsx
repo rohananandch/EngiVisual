@@ -1,323 +1,339 @@
-import React, { useMemo, useState } from 'react';
-import { VisualizerLayout } from '@/components/VisualizerLayout';
+import React, { useState, useRef, useCallback } from 'react';
 
-type NodeId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
-
-type GraphEdge = {
-  from: NodeId;
-  to: NodeId;
+interface GraphNode {
+  id: number;
+  label: string;
+  x: number;
+  y: number;
+}
+interface GraphEdge {
+  from: number;
+  to: number;
   weight: number;
-};
-
-type StepState = {
-  current: NodeId | null;
-  selected: NodeId | null;
-  visited: NodeId[];
-  dist: Record<NodeId, number | string>;
-  prev: Record<NodeId, NodeId | null>;
-  message: string;
-};
-
-const graphNodes: Array<{ id: NodeId; x: number; y: number }> = [
-  { id: 'A', x: 90, y: 130 },
-  { id: 'B', x: 220, y: 60 },
-  { id: 'C', x: 220, y: 200 },
-  { id: 'D', x: 360, y: 120 },
-  { id: 'E', x: 360, y: 230 },
-  { id: 'F', x: 520, y: 170 },
-];
-
-const graphEdges: GraphEdge[] = [
-  { from: 'A', to: 'B', weight: 4 },
-  { from: 'A', to: 'C', weight: 2 },
-  { from: 'B', to: 'C', weight: 1 },
-  { from: 'B', to: 'D', weight: 5 },
-  { from: 'C', to: 'D', weight: 8 },
-  { from: 'C', to: 'E', weight: 10 },
-  { from: 'D', to: 'E', weight: 2 },
-  { from: 'D', to: 'F', weight: 6 },
-  { from: 'E', to: 'F', weight: 3 },
-];
-
-const nodeIds: NodeId[] = ['A', 'B', 'C', 'D', 'E', 'F'];
-
-function getEdge(from: NodeId, to: NodeId) {
-  return graphEdges.find(edge => (edge.from === from && edge.to === to) || (edge.from === to && edge.to === from));
 }
 
-function getShortestPath(target: NodeId, prev: Record<NodeId, NodeId | null>) {
-  const path: NodeId[] = [];
-  let cursor: NodeId | null = target;
+const PRESET_GRAPH = {
+  nodes: [
+    { id: 0, label: 'A', x: 120, y: 180 },
+    { id: 1, label: 'B', x: 280, y: 80 },
+    { id: 2, label: 'C', x: 280, y: 280 },
+    { id: 3, label: 'D', x: 440, y: 80 },
+    { id: 4, label: 'E', x: 440, y: 280 },
+    { id: 5, label: 'F', x: 580, y: 180 },
+  ],
+  edges: [
+    { from: 0, to: 1, weight: 4 },
+    { from: 0, to: 2, weight: 2 },
+    { from: 1, to: 2, weight: 1 },
+    { from: 1, to: 3, weight: 5 },
+    { from: 2, to: 4, weight: 8 },
+    { from: 3, to: 4, weight: 2 },
+    { from: 3, to: 5, weight: 6 },
+    { from: 4, to: 5, weight: 3 },
+  ],
+};
 
-  while (cursor) {
-    path.unshift(cursor);
-    cursor = prev[cursor] ?? null;
+function runDijkstra(nodes: GraphNode[], edges: GraphEdge[], source: number) {
+  const dist: Record<number, number> = {};
+  const prev: Record<number, number | null> = {};
+  const visited = new Set<number>();
+  const steps: { visited: number; dist: Record<number, number>; note: string }[] = [];
+
+  nodes.forEach((n) => { dist[n.id] = Infinity; prev[n.id] = null; });
+  dist[source] = 0;
+
+  const pq = nodes.map((n) => n.id);
+
+  while (pq.length > 0) {
+    pq.sort((a, b) => dist[a] - dist[b]);
+    const u = pq.shift()!;
+    if (dist[u] === Infinity) break;
+    visited.add(u);
+
+    const neighbours = edges.filter((e) => e.from === u || e.to === u).map((e) => ({
+      node: e.from === u ? e.to : e.from,
+      weight: e.weight,
+    }));
+
+    for (const { node: v, weight: w } of neighbours) {
+      if (visited.has(v)) continue;
+      const alt = dist[u] + w;
+      if (alt < dist[v]) {
+        dist[v] = alt;
+        prev[v] = u;
+      }
+    }
+
+    steps.push({ visited: u, dist: { ...dist }, note: `Visited ${nodes.find((n) => n.id === u)?.label}` });
   }
 
+  return { dist, prev, steps };
+}
+
+function getPath(prev: Record<number, number | null>, target: number): number[] {
+  const path: number[] = [];
+  let cur: number | null = target;
+  while (cur !== null) { path.unshift(cur); cur = prev[cur]; }
   return path;
 }
 
+const NODE_R = 24;
+
 export const DijkstraPage: React.FC = () => {
-  const [source, setSource] = useState<NodeId>('A');
-  const [target, setTarget] = useState<NodeId>('F');
-  const [currentStep, setCurrentStep] = useState<number>(0);
-  const [isPlaying, setIsPlaying] = useState<boolean>(false);
-  const [speed, setSpeed] = useState<number>(1);
+  const [nodes, setNodes] = useState<GraphNode[]>(PRESET_GRAPH.nodes);
+  const [edges, setEdges] = useState<GraphEdge[]>(PRESET_GRAPH.edges);
+  const [source, setSource] = useState(0);
+  const [result, setResult] = useState<ReturnType<typeof runDijkstra> | null>(null);
+  const [step, setStep] = useState(0);
+  const [target, setTarget] = useState<number | null>(null);
+  const [addingEdge, setAddingEdge] = useState<number | null>(null);
+  const [edgeWeight, setEdgeWeight] = useState(1);
+  const svgRef = useRef<SVGSVGElement>(null);
 
-  const steps = useMemo<StepState[]>(() => {
-    const dist: Record<NodeId, number | string> = {
-      A: Infinity, B: Infinity, C: Infinity, D: Infinity, E: Infinity, F: Infinity,
-    };
-    const prev: Record<NodeId, NodeId | null> = {
-      A: null, B: null, C: null, D: null, E: null, F: null,
-    };
-    const visited: NodeId[] = [];
+  const run = useCallback(() => {
+    const r = runDijkstra(nodes, edges, source);
+    setResult(r);
+    setStep(0);
+  }, [nodes, edges, source]);
 
-    const trace: StepState[] = [];
-    dist[source] = 0;
-    trace.push({
-      current: source,
-      selected: source,
-      visited: [...visited],
-      dist: { ...dist },
-      prev: { ...prev },
-      message: `Initialize distances. Start vertex ${source} has distance 0.`
-    });
+  const visitedUpToStep = result ? new Set(result.steps.slice(0, step + 1).map((s) => s.visited)) : new Set<number>();
+  const currentDist = result ? result.steps[Math.min(step, result.steps.length - 1)]?.dist ?? {} : {};
+  const pathNodes = result && target !== null ? new Set(getPath(result.prev, target)) : new Set<number>();
 
-    let active: NodeId[] = [source];
+  const handleSvgClick = (e: React.MouseEvent<SVGSVGElement>) => {
+    const rect = svgRef.current!.getBoundingClientRect();
+    const x = ((e.clientX - rect.left) / rect.width) * 700;
+    const y = ((e.clientY - rect.top) / rect.height) * 400;
 
-    while (active.length > 0) {
-      active.sort((a, b) => Number(dist[a]) - Number(dist[b]));
-      const current = active.shift()!;
-      if (visited.includes(current)) continue;
-      visited.push(current);
-
-      const neighbors = graphEdges
-        .filter(edge => edge.from === current || edge.to === current)
-        .map(edge => (edge.from === current ? edge.to : edge.from));
-
-      for (const neighbor of neighbors) {
-        if (visited.includes(neighbor)) continue;
-        const edge = getEdge(current, neighbor)!;
-        const candidate = Number(dist[current]) + edge.weight;
-        if (candidate < Number(dist[neighbor])) {
-          dist[neighbor] = candidate;
-          prev[neighbor] = current;
+    // Check if clicked on a node
+    const clicked = nodes.find((n) => Math.hypot(n.x - x, n.y - y) < NODE_R + 4);
+    if (clicked) {
+      if (addingEdge === null) {
+        setAddingEdge(clicked.id);
+      } else if (addingEdge !== clicked.id) {
+        const exists = edges.some((e) => (e.from === addingEdge && e.to === clicked.id) || (e.from === clicked.id && e.to === addingEdge));
+        if (!exists) {
+          setEdges((prev) => [...prev, { from: addingEdge, to: clicked.id, weight: edgeWeight }]);
         }
-        if (!active.includes(neighbor)) active.push(neighbor);
+        setAddingEdge(null);
+        setResult(null);
+      } else {
+        setAddingEdge(null);
       }
-
-      trace.push({
-        current,
-        selected: current,
-        visited: [...visited],
-        dist: { ...dist },
-        prev: { ...prev },
-        message: `Relax outgoing edges from ${current}. Updated distances and predecessor links.`,
-      });
+      return;
     }
 
-    const shortestPath = getShortestPath(target, prev);
-    const totalCost = dist[target];
-    trace.push({
-      current: target,
-      selected: target,
-      visited: [...visited],
-      dist: { ...dist },
-      prev: { ...prev },
-      message: `Shortest path to ${target} is ${shortestPath.join(' → ')} with total cost ${totalCost}.`
-    });
-
-    return trace;
-  }, [source, target]);
-
-  const totalSteps = Math.max(0, steps.length - 1);
-  const currentSnapshot = steps[Math.min(currentStep, totalSteps)] ?? steps[0];
-
-  React.useEffect(() => {
-    let timer: number | undefined;
-    if (isPlaying) {
-      timer = window.setInterval(() => {
-        setCurrentStep(prev => {
-          if (prev >= totalSteps) {
-            setIsPlaying(false);
-            return prev;
-          }
-          return prev + 1;
-        });
-      }, 1000 / speed);
+    // Add a new node
+    if (addingEdge === null) {
+      const newId = nodes.length > 0 ? Math.max(...nodes.map((n) => n.id)) + 1 : 0;
+      const label = String.fromCharCode(65 + newId % 26);
+      setNodes((prev) => [...prev, { id: newId, label, x, y }]);
+      setResult(null);
     }
-    return () => window.clearInterval(timer);
-  }, [isPlaying, speed, totalSteps]);
+  };
 
-  const destinationPath = getShortestPath(target, currentSnapshot.prev);
+  const reset = () => {
+    setNodes(PRESET_GRAPH.nodes);
+    setEdges(PRESET_GRAPH.edges);
+    setSource(0);
+    setResult(null);
+    setStep(0);
+    setTarget(null);
+    setAddingEdge(null);
+  };
 
   return (
-    <VisualizerLayout
-      title="Dijkstra's Shortest Path"
-      subject="Data Structures & Algorithms"
-      description="Select a source and destination, then watch Dijkstra's algorithm relax edges, update distances, and reconstruct the shortest path."
-      timeComplexity="O((V + E) log V)"
-      spaceComplexity="O(V)"
-      isPlaying={isPlaying}
-      onPlayToggle={() => setIsPlaying(!isPlaying)}
-      onReset={() => {
-        setIsPlaying(false);
-        setCurrentStep(0);
-      }}
-      onStepPrev={() => {
-        setIsPlaying(false);
-        setCurrentStep(prev => Math.max(0, prev - 1));
-      }}
-      onStepNext={() => {
-        setIsPlaying(false);
-        setCurrentStep(prev => Math.min(totalSteps, prev + 1));
-      }}
-      onRunToEnd={() => {
-        setIsPlaying(false);
-        setCurrentStep(totalSteps);
-      }}
-      currentStep={currentStep}
-      totalSteps={totalSteps}
-      speed={speed}
-      onSpeedChange={setSpeed}
-      statusText={currentSnapshot.message}
-      explanationText="Dijkstra's algorithm chooses the currently closest unsettled vertex, relaxes all incident edges, and repeats until the destination is settled or all reachable vertices are processed."
-      events={steps.slice(0, currentStep + 1).map(step => step.message)}
-      leftPanelContent={
-        <div className="space-y-4">
-          <div>
-            <label className="text-xs font-semibold text-slate-300 block mb-1">Source Vertex</label>
-            <select
-              value={source}
-              onChange={event => {
-                setSource(event.target.value as NodeId);
-                setCurrentStep(0);
-                setIsPlaying(false);
-              }}
-              className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-slate-100 focus:outline-none"
-            >
-              {nodeIds.map(node => (
-                <option key={node} value={node}>Vertex {node}</option>
-              ))}
-            </select>
-          </div>
+    <div className="min-h-screen bg-[#0e1116] text-[#e6e9ee] font-sans">
+      <div className="bg-[#161b22] border-b border-[#262d38] px-6 py-3 flex items-center gap-4">
+        <span className="text-lg font-bold text-white">EngiVisual</span>
+        <span className="text-[#94a3b8] text-sm">/ DSA / Dijkstra's Shortest Path</span>
+      </div>
 
-          <div>
-            <label className="text-xs font-semibold text-slate-300 block mb-1">Destination Vertex</label>
-            <select
-              value={target}
-              onChange={event => {
-                setTarget(event.target.value as NodeId);
-                setCurrentStep(0);
-                setIsPlaying(false);
-              }}
-              className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-slate-100 focus:outline-none"
-            >
-              {nodeIds.map(node => (
-                <option key={node} value={node}>Vertex {node}</option>
-              ))}
-            </select>
-          </div>
+      <main className="max-w-[1400px] mx-auto p-4 sm:p-6 space-y-5">
+        <div className="border-b border-[#262d38] pb-4">
+          <h1 className="text-2xl font-extrabold text-white">Dijkstra's Shortest Path Algorithm</h1>
+          <p className="text-sm text-[#94a3b8] mt-1">Single-source shortest path with priority queue extraction. Click canvas to add nodes, click two nodes to connect them.</p>
+        </div>
 
-          <div className="rounded-xl bg-slate-950 border border-slate-800 p-3 text-xs text-slate-300">
-            <div className="font-semibold text-slate-200 mb-2">Distance Table</div>
-            <div className="space-y-1 font-mono">
-              {nodeIds.map(node => (
-                <div key={node} className="flex items-center justify-between">
-                  <span>{node}</span>
-                  <span className={Number(currentSnapshot.dist[node]) === Infinity ? 'text-slate-500' : 'text-emerald-300'}>
-                    {currentSnapshot.dist[node] === Infinity ? '∞' : String(currentSnapshot.dist[node])}
-                  </span>
+        <div className="grid grid-cols-1 xl:grid-cols-4 gap-5">
+          {/* Controls */}
+          <div className="space-y-4">
+            <div className="bg-[#161b22] border border-[#262d38] rounded-xl p-4 space-y-3">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-[#94a3b8]">Controls</h2>
+              <div>
+                <label className="text-xs text-[#94a3b8] block mb-1">Source Node</label>
+                <select value={source} onChange={(e) => { setSource(+e.target.value); setResult(null); }}
+                  className="w-full bg-[#0b0f17] border border-[#262d38] rounded px-3 py-1.5 text-sm text-white focus:outline-none focus:border-blue-500"
+                >
+                  {nodes.map((n) => <option key={n.id} value={n.id}>{n.label} (Node {n.id})</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="text-xs text-[#94a3b8] block mb-1">Edge Weight (for adding)</label>
+                <input type="number" min={1} max={99} value={edgeWeight} onChange={(e) => setEdgeWeight(+e.target.value)}
+                  className="w-full bg-[#0b0f17] border border-[#262d38] rounded px-3 py-1.5 text-sm text-white focus:outline-none focus:border-blue-500"
+                />
+              </div>
+              {addingEdge !== null && (
+                <div className="p-2 bg-blue-950/40 border border-blue-700/40 rounded text-xs text-blue-300">
+                  Click another node to connect to <strong>{nodes.find((n) => n.id === addingEdge)?.label}</strong>
                 </div>
-              ))}
+              )}
+              <button onClick={run} className="w-full py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg text-sm">▶ Run Dijkstra</button>
+              <button onClick={reset} className="w-full py-2 bg-[#1e293b] hover:bg-[#334155] border border-[#262d38] text-white font-semibold rounded-lg text-sm">↺ Reset Graph</button>
+            </div>
+
+            {/* Step Controls */}
+            {result && (
+              <div className="bg-[#161b22] border border-[#262d38] rounded-xl p-4 space-y-3">
+                <h2 className="text-xs font-bold uppercase tracking-wider text-[#94a3b8]">Step Playback</h2>
+                <p className="text-xs text-[#94a3b8]">Step {step + 1} / {result.steps.length}</p>
+                <input type="range" min={0} max={result.steps.length - 1} value={step}
+                  onChange={(e) => setStep(+e.target.value)}
+                  className="w-full accent-blue-500"
+                />
+                <div className="flex gap-2">
+                  <button onClick={() => setStep((s) => Math.max(0, s - 1))} disabled={step === 0}
+                    className="flex-1 py-1 bg-[#1e293b] border border-[#262d38] rounded text-xs text-white disabled:opacity-40">‹ Prev</button>
+                  <button onClick={() => setStep((s) => Math.min(result.steps.length - 1, s + 1))} disabled={step >= result.steps.length - 1}
+                    className="flex-1 py-1 bg-[#1e293b] border border-[#262d38] rounded text-xs text-white disabled:opacity-40">Next ›</button>
+                </div>
+                <p className="text-xs text-blue-300 font-mono">{result.steps[step]?.note}</p>
+              </div>
+            )}
+
+            {/* Target Path */}
+            {result && (
+              <div className="bg-[#161b22] border border-[#262d38] rounded-xl p-4 space-y-3">
+                <h2 className="text-xs font-bold uppercase tracking-wider text-[#94a3b8]">Shortest Path To</h2>
+                <select value={target ?? ''} onChange={(e) => setTarget(e.target.value === '' ? null : +e.target.value)}
+                  className="w-full bg-[#0b0f17] border border-[#262d38] rounded px-3 py-1.5 text-sm text-white focus:outline-none"
+                >
+                  <option value="">— Select target —</option>
+                  {nodes.filter((n) => n.id !== source).map((n) => <option key={n.id} value={n.id}>{n.label}</option>)}
+                </select>
+                {target !== null && (
+                  <div>
+                    <p className="text-xs text-[#94a3b8]">Distance: <span className="text-white font-bold">{result.dist[target] === Infinity ? '∞' : result.dist[target]}</span></p>
+                    <p className="text-xs text-[#94a3b8]">Path: <span className="text-emerald-300 font-mono">{getPath(result.prev, target).map((id) => nodes.find((n) => n.id === id)?.label).join(' → ')}</span></p>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Graph Canvas */}
+          <div className="xl:col-span-2">
+            <div className="bg-[#161b22] border border-[#262d38] rounded-xl overflow-hidden">
+              <div className="flex items-center justify-between px-4 py-2.5 border-b border-[#262d38] text-xs text-[#94a3b8]">
+                <span>Interactive Graph — click to add nodes, click node then another node to add edge</span>
+              </div>
+              <div className="bg-[#0b0f17] p-2">
+                <svg ref={svgRef} viewBox="0 0 700 400" className="w-full h-[400px] cursor-crosshair" onClick={handleSvgClick}>
+                  <defs>
+                    <marker id="dijk-arr" viewBox="0 0 10 10" refX="20" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                      <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#64748b" />
+                    </marker>
+                    <marker id="dijk-arr-hl" viewBox="0 0 10 10" refX="20" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                      <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#10b981" />
+                    </marker>
+                  </defs>
+
+                  {/* Edges */}
+                  {edges.map((edge, i) => {
+                    const from = nodes.find((n) => n.id === edge.from);
+                    const to = nodes.find((n) => n.id === edge.to);
+                    if (!from || !to) return null;
+                    const isPath = target !== null && pathNodes.has(edge.from) && pathNodes.has(edge.to) &&
+                      Math.abs([...pathNodes].indexOf(edge.from) - [...pathNodes].indexOf(edge.to)) === 1;
+                    const mx = (from.x + to.x) / 2;
+                    const my = (from.y + to.y) / 2;
+                    return (
+                      <g key={i}>
+                        <line x1={from.x} y1={from.y} x2={to.x} y2={to.y}
+                          stroke={isPath ? '#10b981' : '#334155'} strokeWidth={isPath ? 3 : 1.5}
+                          markerEnd={`url(#${isPath ? 'dijk-arr-hl' : 'dijk-arr'})`}
+                        />
+                        <rect x={mx - 10} y={my - 9} width={20} height={16} rx={3} fill="#1e293b" stroke="#475569" strokeWidth={1} />
+                        <text x={mx} y={my + 1} textAnchor="middle" dominantBaseline="central" fill="#f8fafc" fontSize={10} fontFamily="monospace" fontWeight="bold">{edge.weight}</text>
+                      </g>
+                    );
+                  })}
+
+                  {/* Nodes */}
+                  {nodes.map((node) => {
+                    const isSource = node.id === source;
+                    const isVisited = visitedUpToStep.has(node.id);
+                    const isInPath = pathNodes.has(node.id);
+                    const isAddingFrom = addingEdge === node.id;
+                    const dist = currentDist[node.id];
+                    const fill = isAddingFrom ? '#f59e0b' : isInPath ? '#10b981' : isSource ? '#3b82f6' : isVisited ? '#6366f1' : '#1e293b';
+                    return (
+                      <g key={node.id}>
+                        <circle cx={node.x} cy={node.y} r={NODE_R} fill={fill} stroke={isAddingFrom ? '#fbbf24' : isInPath ? '#34d399' : '#475569'} strokeWidth={isInPath || isAddingFrom ? 2.5 : 1.5} />
+                        <text x={node.x} y={node.y + 1} textAnchor="middle" dominantBaseline="central" fill="white" fontSize={13} fontFamily="sans-serif" fontWeight="bold">{node.label}</text>
+                        {dist !== undefined && dist !== Infinity && (
+                          <text x={node.x} y={node.y + NODE_R + 12} textAnchor="middle" fill="#38bdf8" fontSize={10} fontFamily="monospace" fontWeight="bold">{dist}</text>
+                        )}
+                      </g>
+                    );
+                  })}
+                </svg>
+              </div>
+              <div className="px-4 py-2 border-t border-[#262d38] flex gap-4 text-xs text-[#94a3b8]">
+                <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-full bg-blue-500 inline-block" /> Source</span>
+                <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-full bg-indigo-500 inline-block" /> Visited</span>
+                <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-full bg-emerald-500 inline-block" /> Shortest Path</span>
+                <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-full bg-amber-500 inline-block" /> Connecting…</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Distance Table */}
+          <div className="space-y-4">
+            <div className="bg-[#161b22] border border-[#262d38] rounded-xl p-4 space-y-3">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-[#94a3b8]">Distance Table</h2>
+              {result ? (
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="border-b border-[#262d38]">
+                      <th className="text-left pb-2 text-[#94a3b8]">Node</th>
+                      <th className="text-center pb-2 text-[#94a3b8]">Dist</th>
+                      <th className="text-center pb-2 text-[#94a3b8]">Via</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {nodes.map((n) => (
+                      <tr key={n.id} className={`border-b border-[#262d38]/50 ${pathNodes.has(n.id) ? 'bg-emerald-950/20' : ''}`}>
+                        <td className="py-1.5 font-bold text-white">{n.label}</td>
+                        <td className="py-1.5 text-center font-mono text-blue-300">
+                          {currentDist[n.id] === Infinity || currentDist[n.id] === undefined ? '∞' : currentDist[n.id]}
+                        </td>
+                        <td className="py-1.5 text-center text-[#94a3b8]">
+                          {result.prev[n.id] !== null ? nodes.find((x) => x.id === result.prev[n.id])?.label : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <p className="text-xs text-[#94a3b8] text-center py-4">Run algorithm to see distances</p>
+              )}
+            </div>
+
+            <div className="bg-[#161b22] border border-[#262d38] rounded-xl p-4 space-y-2 text-xs text-[#94a3b8]">
+              <h2 className="text-xs font-bold uppercase tracking-wider">Algorithm</h2>
+              <div className="space-y-1.5">
+                <div className="flex items-start gap-2"><span className="text-blue-400 mt-0.5">1.</span> Set dist[source] = 0, all others = ∞</div>
+                <div className="flex items-start gap-2"><span className="text-blue-400 mt-0.5">2.</span> Extract min-dist unvisited node u</div>
+                <div className="flex items-start gap-2"><span className="text-blue-400 mt-0.5">3.</span> Relax neighbours: dist[v] = min(dist[v], dist[u] + w)</div>
+                <div className="flex items-start gap-2"><span className="text-blue-400 mt-0.5">4.</span> Mark u visited. Repeat until queue empty</div>
+                <div className="flex items-start gap-2"><span className="text-emerald-400 mt-0.5">✓</span> Time complexity: O((V + E) log V)</div>
+              </div>
             </div>
           </div>
         </div>
-      }
-    >
-      <div className="w-full space-y-5">
-        <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-3 text-xs font-mono">
-          <div className="flex flex-wrap gap-2 items-center">
-            <span className="text-slate-400 uppercase">Visited:</span>
-            {currentSnapshot.visited.length > 0 ? currentSnapshot.visited.map(node => (
-              <span key={node} className="px-2 py-1 rounded bg-emerald-600 text-white font-bold">{node}</span>
-            )) : <span className="text-slate-500">None</span>}
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-slate-800 bg-slate-900/90 p-4">
-          <svg className="w-full h-[320px]" viewBox="0 0 620 300" aria-label="Dijkstra graph">
-            {graphEdges.map(edge => {
-              const fromNode = graphNodes.find(node => node.id === edge.from)!;
-              const toNode = graphNodes.find(node => node.id === edge.to)!;
-              const isHighlighted = currentSnapshot.current === edge.from || currentSnapshot.current === edge.to;
-
-              return (
-                <g key={`${edge.from}-${edge.to}`}>
-                  <line
-                    x1={fromNode.x}
-                    y1={fromNode.y}
-                    x2={toNode.x}
-                    y2={toNode.y}
-                    stroke={isHighlighted ? '#60a5fa' : '#475569'}
-                    strokeWidth={isHighlighted ? 3 : 2}
-                  />
-                  <text
-                    x={(fromNode.x + toNode.x) / 2}
-                    y={(fromNode.y + toNode.y) / 2 - 8}
-                    fill="#dbeafe"
-                    fontSize="12"
-                    textAnchor="middle"
-                  >
-                    {edge.weight}
-                  </text>
-                </g>
-              );
-            })}
-
-            {graphNodes.map(node => {
-              const isVisited = currentSnapshot.visited.includes(node.id);
-              const isCurrent = currentSnapshot.current === node.id;
-              const isTarget = target === node.id;
-              const isSource = source === node.id;
-
-              return (
-                <g key={node.id}>
-                  <circle
-                    cx={node.x}
-                    cy={node.y}
-                    r={28}
-                    fill={
-                      isCurrent ? '#2563eb' :
-                      isVisited ? '#10b981' :
-                      isTarget ? '#f59e0b' :
-                      isSource ? '#38bdf8' : '#1e293b'
-                    }
-                    stroke={isCurrent ? '#bfdbfe' : '#94a3b8'}
-                    strokeWidth={isCurrent ? 3 : 2}
-                  />
-                  <text x={node.x} y={node.y + 4} textAnchor="middle" fill="white" fontSize="16" fontWeight="700">
-                    {node.id}
-                  </text>
-                </g>
-              );
-            })}
-          </svg>
-        </div>
-
-        <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-4 font-mono text-xs">
-          <div className="text-slate-400 uppercase tracking-wider mb-2">Shortest path reconstruction</div>
-          <div className="flex items-center gap-2 flex-wrap">
-            {destinationPath.length > 0 ? destinationPath.map((node, index) => (
-              <React.Fragment key={`${node}-${index}`}>
-                <span className={node === target ? 'px-2 py-1 rounded bg-amber-500 text-white font-bold' : 'px-2 py-1 rounded bg-slate-700 text-slate-200'}>{node}</span>
-                {index < destinationPath.length - 1 && <span className="text-slate-500">→</span>}
-              </React.Fragment>
-            )) : <span className="text-slate-500">No route</span>}
-          </div>
-        </div>
-      </div>
-    </VisualizerLayout>
+      </main>
+    </div>
   );
 };

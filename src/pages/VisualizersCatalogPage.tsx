@@ -1,10 +1,9 @@
 import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { SUBJECTS } from '../data/subjects';
 import { Search, ArrowRight } from 'lucide-react';
 
 export const VisualizersCatalogPage: React.FC = () => {
-  const navigate = useNavigate();
   const [selectedSubject, setSelectedSubject] = useState<string>('all');
   const [search, setSearch] = useState('');
 
@@ -83,56 +82,42 @@ export const VisualizersCatalogPage: React.FC = () => {
 
       {/* Visualizers Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {filtered.map((vis) => {
-          const isComingSoon = vis.status === 'coming-soon';
-          const badgeClasses = isComingSoon
-            ? 'text-amber-300 bg-amber-500/10 border border-amber-500/20'
-            : 'text-emerald-400 bg-emerald-500/10 border border-emerald-500/20';
-
-          return (
-            <div
-              key={vis.path}
-              onClick={() => navigate(isComingSoon ? '/' : vis.path)}
-              className="bg-[#111827] border border-slate-800 rounded-2xl p-6 flex flex-col justify-between hover:border-blue-500/50 transition-all hover:-translate-y-1 group cursor-pointer"
-            >
-              <div>
-                <div className="flex items-center justify-between mb-4">
-                  <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-blue-400 bg-blue-500/10 border border-blue-500/20 px-2.5 py-0.5 rounded">
-                    {vis.subjectCode}
-                  </span>
-                  <span className={`text-[11px] font-mono px-2 py-0.5 rounded ${badgeClasses}`}>
-                    {isComingSoon ? 'Coming Soon' : (vis.badge || 'Ready')}
-                  </span>
-                </div>
-                <h3 className="text-base font-bold text-white group-hover:text-blue-400 transition-colors">
-                  {vis.title}
-                </h3>
-                <p className="text-xs text-slate-400 mt-2 leading-relaxed">
-                  {vis.description}
-                </p>
-              </div>
-
-              <div className="mt-6 pt-4 border-t border-slate-800 flex items-center justify-between">
-                <span className="text-xs text-slate-500 font-mono">
-                  {isComingSoon ? 'Upcoming' : 'Client Simulation'}
+        {filtered.map((vis) => (
+          <div
+            key={vis.path}
+            className="bg-[#111827] border border-slate-800 rounded-2xl p-6 flex flex-col justify-between hover:border-blue-500/50 transition-all hover:-translate-y-1 group"
+          >
+            <div>
+              <div className="flex items-center justify-between mb-4">
+                <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-blue-400 bg-blue-500/10 border border-blue-500/20 px-2.5 py-0.5 rounded">
+                  {vis.subjectCode}
                 </span>
-                <Link
-                  to={isComingSoon ? '/' : vis.path}
-                  onClick={(event) => {
-                    if (isComingSoon) {
-                      event.preventDefault();
-                      navigate('/');
-                    }
-                  }}
-                  className="py-1.5 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
-                >
-                  <span>{isComingSoon ? 'Home' : 'Launch'}</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </Link>
+                <span className="text-[11px] font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded">
+                  {vis.badge || 'Ready'}
+                </span>
               </div>
+              <h3 className="text-base font-bold text-white group-hover:text-blue-400 transition-colors">
+                {vis.title}
+              </h3>
+              <p className="text-xs text-slate-400 mt-2 leading-relaxed">
+                {vis.description}
+              </p>
             </div>
-          );
-        })}
+
+            <div className="mt-6 pt-4 border-t border-slate-800 flex items-center justify-between">
+              <span className="text-xs text-slate-500 font-mono">
+                Client Simulation
+              </span>
+              <Link
+                to={vis.path}
+                className="py-1.5 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
+              >
+                <span>Launch</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+            </div>
+          </div>
+        ))}
       </div>
     </div>
   );
